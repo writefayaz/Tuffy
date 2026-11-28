@@ -1,0 +1,187 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { t } from '@/i18n';
+import * as accounts from '@/server/accounts';
+import type { Actor } from '@/server/actor';
+import { AppError } from '@/server/errors';
+import * as delivery from '@/server/delivery';
+import * as orgs from '@/server/orgs';
+import * as planImport from '@/server/planImport';
+import * as projects from '@/server/projects';
+import * as records from '@/server/records';
+import { clearSessionCookie, currentActor, sessionToken, setSessionCookie } from '@/server/session';
+
+export type Result<T = undefined> = { ok: true; data: T } | { ok: false; error: string };
+
+/** Turns data-layer errors into a message the screen can show; anything else is logged. */
+async function run<T>(fn: () => Promise<T>): Promise<Result<T>> {
+  try {
+    return { ok: true, data: await fn() };
+  } catch (err) {
+    if (err instanceof AppError) return { ok: false, error: t(err.key, err.vars) };
+    console.error(err);
+    return { ok: false, error: t('error.unexpected') };
+  }
+}
+
+async function withActor<T>(fn: (actor: Actor) => Promise<T>): Promise<Result<T>> {
+  return run(async () => {
+    const actor = await currentActor();
+    if (!actor) throw new AppError('error.forbidden', 401);
+    const result = await fn(actor);
+    revalidatePath('/', 'layout');
+    return result;
+  });
+}
+
+// ---------------------------------------------------------------- accounts
+
+export async function signInAction(email: string, password: string) {
+  return run(async () => {
+    await setSessionCookie(await accounts.signIn(email, password));
+  });
+}
+
+export async function signUpAction(input: { name: string; email: string; password: string }) {
+  return run(async () => {
+    await setSessionCookie(await accounts.signUp(input));
+  });
+}
+
+export async function signOutAction() {
+  return run(async () => {
+    const token = await sessionToken();
+    if (token) await accounts.signOut(token);
+    await clearSessionCookie();
+  });
+}
+
+export async function setViewAsAction(orgId: string, role: string | null) {
+  return withActor(async (actor) => {
+    const token = await sessionToken();
+    await accounts.setViewAs(token!, actor, orgId, role);
+  });
+}
+
+// ---------------------------------------------------------------- organisations
+
+export async function createOrgAction(input: orgs.OrgInput) {
+  return withActor((actor) => orgs.createOrg(actor, input));
+}
+
+export async function updateOrgAction(orgId: string, input: orgs.OrgInput & { aiEnabled?: boolean }) {
+  return withActor((actor) => orgs.updateOrg(actor, orgId, input));
+}
+
+export async function addMemberAction(orgId: string, input: { name: string; email: string; role: string; password?: string }) {
+  return withActor((actor) => orgs.addMember(actor, orgId, input));
+}
+
+export async function changeMemberRoleAction(orgId: string, userId: string, role: string) {
+  return withActor((actor) => orgs.changeMemberRole(actor, orgId, userId, role));
+}
+
+export async function removeMemberAction(orgId: string, userId: string) {
+  return withActor((actor) => orgs.removeMember(actor, orgId, userId));
+}
+
+// ---------------------------------------------------------------- projects
+
+type Scope = { orgId: string; projectId: string };
+
+export async function createProjectAction(orgId: string, input: projects.ProjectInput) {
+  return withActor((actor) => projects.createProject(actor, orgId, input));
+}
+
+export async function updateProjectAction(scope: Scope, input: Omit<projects.ProjectInput, 'projectType' | 'currentPhase' | 'code'>) {
+  return withActor((actor) => projects.updateProject(actor, scope, input));
+}
+
+export async function addPhaseAction(scope: Scope, name: string) {
+  return withActor((actor) => projects.addPhase(actor, scope, name));
+}
+
+export async function renamePhaseAction(scope: Scope, phaseId: string, name: string) {
+  return withActor((actor) => projects.renamePhase(actor, scope, phaseId, name));
+}
+
+export async function movePhaseAction(scope: Scope, phaseId: string, direction: 'up' | 'down') {
+  return withActor((actor) => projects.movePhase(actor, scope, phaseId, direction));
+}
+
+export async function removePhaseAction(scope: Scope, phaseId: string) {
+  return withActor((actor) => projects.removePhase(actor, scope, phaseId));
+}
+
+export async function setCurrentPhaseAction(scope: Scope, phaseId: string) {
+  return withActor((actor) => projects.setCurrentPhase(actor, scope, phaseId));
+}
+
+export async function setModuleAction(scope: Scope, moduleKey: string, enabled: boolean) {
+  return withActor((actor) => projects.setModule(actor, scope, moduleKey, enabled));
+}
+
+export async function setProjectMemberAction(scope: Scope, userId: string, roles: string[]) {
+  return withActor((actor) => projects.setProjectMember(actor, scope, userId, roles));
+}
+
+export async function removeProjectMemberAction(scope: Scope, userId: string) {
+  return withActor((actor) => projects.removeProjectMember(actor, scope, userId));
+}
+
+// ---------------------------------------------------------------- registers and delivery
+
+export async function saveRecordAction(scope: Scope, register: string, id: string | null, values: Record<string, unknown>) {
+  return withActor((actor) => records.saveRecord(actor, scope, register, id, values));
+}
+
+export async function deleteRecordAction(scope: Scope, register: string, id: string) {
+  return withActor((actor) => records.deleteRecord(actor, scope, register, id));
+}
+
+export async function convertRiskAction(scope: Scope, riskId: string) {
+  return withActor((actor) => delivery.convertRiskToIssue(actor, scope, riskId));
+}
+
+export async function completeActionsAction(scope: Scope, ids: string[]) {
+  return withActor((actor) => delivery.completeActions(actor, scope, ids));
+}
+
+export async function requestApprovalAction(scope: Scope, register: delivery.ApprovalRegister, id: string, approverUserId: string) {
+  return withActor((actor) => delivery.requestApproval(actor, scope, register, id, approverUserId));
+}
+
+export async function withdrawApprovalAction(scope: Scope, register: delivery.ApprovalRegister, id: string) {
+  return withActor((actor) => delivery.withdrawApproval(actor, scope, register, id));
+}
+
+export async function answerApprovalAction(
+  scope: Scope,
+  register: delivery.ApprovalRegister,
+  id: string,
+  answer: 'approve' | 'reject' | 'request_changes',
+  comment?: string,
+) {
+  return withActor((actor) => delivery.answerApproval(actor, scope, register, id, answer, comment));
+}
+
+export async function updateCriterionAction(scope: Scope, criterionId: string, status: string) {
+  return withActor((actor) => delivery.updateCriterion(actor, scope, criterionId, { status }));
+}
+
+export async function decideGateAction(
+  scope: Scope,
+  gateId: string,
+  input: { decision: 'pass' | 'conditional' | 'fail'; conditions?: string; conditionsDue?: string; notes?: string },
+) {
+  return withActor((actor) => delivery.decideGate(actor, scope, gateId, input));
+}
+
+export async function setBaselineAction(scope: Scope) {
+  return withActor((actor) => delivery.setBaseline(actor, scope));
+}
+
+export async function importPlanAction(scope: Scope, input: planImport.PlanImportInput) {
+  return withActor((actor) => planImport.importPlan(actor, scope, input));
+}

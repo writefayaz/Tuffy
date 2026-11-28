@@ -1,0 +1,13 @@
+Tuffy
+Open-source project management for SAP S/4HANA programmes
+Copyright 2026 The Tuffy contributors
+
+Source repository: https://github.com/writefayaz/Tuffy
+
+This product is a community project. It is not an SAP product and is not
+affiliated with, sponsored by or endorsed by SAP SE. SAP, S/4HANA and SAP
+Activate are trademarks or registered trademarks of SAP SE in Germany and
+other countries.
+
+This product includes UI5 Web Components (https://github.com/UI5/webcomponents)
+and UI5 Web Components for React, both licensed under the Apache License 2.0.

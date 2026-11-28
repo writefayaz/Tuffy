@@ -1,0 +1,766 @@
+// Integration tests against a real PostgreSQL database.
+// They wipe the database named by TEST_DATABASE_URL, so never point it at real data.
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { migrate } from '../scripts/migrate.mjs';
+import type { Actor } from '@/server/actor';
+import { actorFromToken, setViewAs, signIn, signUp } from '@/server/accounts';
+import { closePool, pool, tx } from '@/server/db';
+import { NotFoundError, PermissionError, ValidationError } from '@/server/errors';
+import { addMember, changeMemberRole, createOrg, listAudit, listMembers, removeMember, updateOrg } from '@/server/orgs';
+import { answerApproval, completeActions, convertRiskToIssue, decideGate, myWork, requestApproval, setBaseline, updateCriterion, withdrawApproval } from '@/server/delivery';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { addVersion, getVersionFile, listVersions } from '@/server/documents';
+import { revisedBudget } from '@/lib/rules';
+import { can } from '@/server/permissions';
+import { importPlan } from '@/server/planImport';
+import { deleteRecord, getLookups, listRecords, saveRecord } from '@/server/records';
+import {
+  addPhase,
+  createProject,
+  getProject,
+  listGates,
+  listProjects,
+  listTasks,
+  nextRecordId,
+  removePhase,
+  renamePhase,
+  setModule,
+  setProjectMember,
+  updateProject,
+} from '@/server/projects';
+
+const url = process.env.TEST_DATABASE_URL;
+const suite = url ? describe : describe.skip;
+
+const PASSWORD = 'correct-horse-battery';
+let owner: Actor;
+let ownerToken: string;
+let orgId: string;
+let projectId: string;
+const people: Record<string, Actor> = {};
+
+async function count(sql: string, params: unknown[] = []): Promise<number> {
+  const r = await pool().query(sql, params);
+  return Number(r.rows[0].n);
+}
+
+suite('data layer', () => {
+  beforeAll(async () => {
+    if (!/test/i.test(new URL(url!).pathname)) throw new Error('TEST_DATABASE_URL must name a test database');
+    const admin = new pg.Client({ connectionString: url });
+    await admin.connect();
+    await admin.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+    await admin.end();
+    await migrate(url);
+    process.env.DATABASE_URL = url;
+    process.env.ALLOW_SIGNUP = 'false';
+
+    ownerToken = await signUp({ name: 'Olive Owner', email: 'Olive@Example.test', password: PASSWORD });
+    owner = (await actorFromToken(ownerToken))!;
+    orgId = await createOrg(owner, { name: 'Test Works' });
+    for (const role of ['project_manager', 'viewer', 'stakeholder', 'consultant', 'executive_sponsor', 'test_manager']) {
+      const userId = await addMember(owner, orgId, {
+        name: `Person ${role}`,
+        email: `${role}@example.test`,
+        role,
+        password: PASSWORD,
+      });
+      people[role] = { userId, name: `Person ${role}`, email: `${role}@example.test` };
+    }
+    projectId = await createProject(owner, orgId, {
+      name: 'S/4HANA Finance Rollout',
+      projectType: 'new_implementation',
+      startDate: '2027-01-01',
+      endDate: '2027-12-31',
+      budget: 2500000,
+      currency: 'USD',
+    });
+  });
+
+  afterAll(async () => {
+    await closePool();
+  });
+
+  describe('accounts', () => {
+    it('closes sign-up after the first account', async () => {
+      await expect(signUp({ name: 'Late', email: 'late@example.test', password: PASSWORD })).rejects.toMatchObject({
+        key: 'error.signUpClosed',
+      });
+    });
+    it('signs in whatever the capitalisation of the email, and rejects a wrong password', async () => {
+      const token = await signIn('olive@example.TEST', PASSWORD);
+      expect((await actorFromToken(token))?.userId).toBe(owner.userId);
+      await expect(signIn('olive@example.test', 'wrong-password')).rejects.toMatchObject({ key: 'error.signInFailed' });
+      await expect(signIn('nobody@example.test', PASSWORD)).rejects.toMatchObject({ key: 'error.signInFailed' });
+    });
+    it('rejects short passwords and duplicate emails', async () => {
+      await expect(
+        addMember(owner, orgId, { name: 'Short', email: 'short@example.test', role: 'viewer', password: 'short' }),
+      ).rejects.toMatchObject({ key: 'error.passwordTooShort' });
+      await expect(
+        addMember(owner, orgId, { name: 'Dup', email: 'viewer@example.test', role: 'viewer', password: PASSWORD }),
+      ).rejects.toMatchObject({ key: 'error.alreadyMember' });
+    });
+  });
+
+  describe('creating a project', () => {
+    it('seeds six phases that cover the project dates', async () => {
+      const view = await getProject(owner, orgId, projectId);
+      expect(view.phases.map((p) => p.name)).toEqual(['Discover', 'Prepare', 'Explore', 'Realize', 'Deploy', 'Run']);
+      expect(view.phases[0].start_date).toBe('2027-01-01');
+      expect(view.phases[5].end_date).toBe('2027-12-31');
+      expect(view.currentPhaseIndex).toBe(0);
+      expect(view.project.code).toBe('TW-001');
+    });
+
+    it('seeds 24 tasks and 7 milestones inside their phases', async () => {
+      const tasks = await listTasks(owner, orgId, projectId);
+      expect(tasks.filter((t) => !t.is_milestone)).toHaveLength(24);
+      expect(tasks.filter((t) => t.is_milestone)).toHaveLength(7);
+      const view = await getProject(owner, orgId, projectId);
+      for (const t of tasks) {
+        const phase = view.phases.find((p) => p.id === t.phase_id)!;
+        expect(t.start_date >= phase.start_date!).toBe(true);
+        expect(t.end_date <= phase.end_date!).toBe(true);
+      }
+      expect(tasks.find((t) => t.milestone_type === 'go_live')!.end_date).toBe(view.phases[4].end_date);
+    });
+
+    it('seeds six gates with 29 criteria, the last gate closing the project', async () => {
+      const gates = await listGates(owner, orgId, projectId);
+      expect(gates.map((g) => g.code)).toEqual(['QG-DISCOVER', 'QG-PREPARE', 'QG-EXPLORE', 'QG-REALIZE', 'QG-DEPLOY', 'QG-RUN']);
+      expect(gates.flatMap((g) => g.criteria)).toHaveLength(29);
+      expect(gates[5].to_phase).toBeNull();
+      expect(gates[0].from_phase).toBe('Discover');
+      expect(gates[0].to_phase).toBe('Prepare');
+      expect(gates.every((g) => g.criteria.some((c) => c.mandatory))).toBe(true);
+    });
+
+    it('seeds workstreams and switches on the modules of a new implementation', async () => {
+      expect(await count('SELECT count(*) AS n FROM project_workstream WHERE project_id = $1', [projectId])).toBe(32);
+      const view = await getProject(owner, orgId, projectId);
+      expect(view.modules).toHaveLength(27);
+      // The registers for conversions and upgrades stay off on a new implementation.
+      expect(view.modules.filter((m) => !m.enabled).map((m) => m.key).sort()).toEqual(['conversion_runs', 'custom_code', 'simplification_items']);
+    });
+
+    it('writes one audit entry for every seeded phase, task, gate and criterion', async () => {
+      for (const [table, type, where] of [
+        ['phase', "('phase')", 'project_id = $1'],
+        ['task', "('task', 'milestone')", 'project_id = $1'],
+        ['quality_gate', "('quality_gate')", 'project_id = $1'],
+        ['gate_criterion', "('gate_criterion')", 'gate_id IN (SELECT id FROM quality_gate WHERE project_id = $1)'],
+      ]) {
+        const missing = await count(
+          `SELECT count(*) AS n FROM ${table} r WHERE ${where}
+             AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.project_id = $1 AND a.action = 'seeded'
+                             AND a.entity_type IN ${type} AND a.entity_id = r.id::text AND a.user_id = $2)`,
+          [projectId, owner.userId],
+        );
+        expect(missing, `${table} rows without an audit entry`).toBe(0);
+      }
+      const lists = await pool().query(
+        `SELECT entity_type, details FROM audit_log WHERE project_id = $1 AND entity_type IN ('workstream_list', 'module_list')`,
+        [projectId],
+      );
+      expect(lists.rows).toHaveLength(2);
+      expect(lists.rows.find((r) => r.entity_type === 'workstream_list').details.names).toHaveLength(32);
+    });
+
+    it('creates a custom project with phases and gates but no tasks', async () => {
+      const id = await createProject(owner, orgId, {
+        name: 'Custom programme',
+        projectType: 'custom',
+        startDate: '2027-02-01',
+        endDate: '2027-08-01',
+      });
+      expect(await listTasks(owner, orgId, id)).toHaveLength(0);
+      expect(await listGates(owner, orgId, id)).toHaveLength(6);
+      expect((await getProject(owner, orgId, id)).project.code).toBe('TW-002');
+    });
+
+    it('rejects bad input and saves nothing', async () => {
+      const before = await count('SELECT count(*) AS n FROM project');
+      const base = { name: 'X', projectType: 'new_implementation', startDate: '2027-01-01', endDate: '2027-06-01' };
+      await expect(createProject(owner, orgId, { ...base, name: ' ' })).rejects.toBeInstanceOf(ValidationError);
+      await expect(createProject(owner, orgId, { ...base, endDate: '2026-12-31' })).rejects.toMatchObject({
+        key: 'error.endBeforeStart',
+      });
+      await expect(createProject(owner, orgId, { ...base, projectType: 'nope' })).rejects.toMatchObject({
+        key: 'error.projectTypeUnknown',
+      });
+      await expect(createProject(owner, orgId, { ...base, code: 'TW-001' })).rejects.toMatchObject({ key: 'error.codeTaken' });
+      await expect(createProject(owner, orgId, { ...base, budget: -5 })).rejects.toMatchObject({ key: 'error.amountInvalid' });
+      expect(await count('SELECT count(*) AS n FROM project')).toBe(before);
+    });
+  });
+
+  describe('permissions in the data layer', () => {
+    const scope = () => ({ orgId, projectId });
+
+    it('stops a Viewer from every write', async () => {
+      const viewer = people.viewer;
+      await setProjectMember(owner, scope(), viewer.userId, ['viewer']);
+      const audits = await count('SELECT count(*) AS n FROM audit_log');
+      const edit = { name: 'Hacked', startDate: '2027-01-01', endDate: '2027-12-31' };
+      await expect(updateProject(viewer, scope(), edit)).rejects.toBeInstanceOf(PermissionError);
+      await expect(addPhase(viewer, scope(), 'Extra')).rejects.toBeInstanceOf(PermissionError);
+      await expect(setModule(viewer, scope(), 'risks', false)).rejects.toBeInstanceOf(PermissionError);
+      await expect(setProjectMember(viewer, scope(), viewer.userId, ['project_manager'])).rejects.toBeInstanceOf(PermissionError);
+      await expect(
+        createProject(viewer, orgId, { name: 'Nope', projectType: 'custom', startDate: '2027-01-01', endDate: '2027-02-01' }),
+      ).rejects.toBeInstanceOf(PermissionError);
+      await expect(updateOrg(viewer, orgId, { name: 'Hacked' })).rejects.toBeInstanceOf(PermissionError);
+      await expect(
+        addMember(viewer, orgId, { name: 'Friend', email: 'friend@example.test', role: 'admin', password: PASSWORD }),
+      ).rejects.toBeInstanceOf(PermissionError);
+      await expect(changeMemberRole(viewer, orgId, viewer.userId, 'admin')).rejects.toBeInstanceOf(PermissionError);
+      await expect(listAudit(viewer, orgId)).rejects.toBeInstanceOf(PermissionError);
+      expect((await getProject(owner, orgId, projectId)).project.name).toBe('S/4HANA Finance Rollout');
+      expect(await count('SELECT count(*) AS n FROM audit_log')).toBe(audits);
+    });
+
+    it('lets a Viewer read', async () => {
+      const view = await getProject(people.viewer, orgId, projectId);
+      expect(view.access.roles).toEqual(['viewer']);
+      expect(view.project.budget).toBe('2500000.00');
+    });
+
+    it('hides the budget from a Stakeholder', async () => {
+      await setProjectMember(owner, scope(), people.stakeholder.userId, ['stakeholder']);
+      const view = await getProject(people.stakeholder, orgId, projectId);
+      expect(view.project.budget).toBeNull();
+      expect((await listProjects(people.stakeholder, orgId))[0].budget).toBeNull();
+    });
+
+    it('hides projects from members who were not added to them', async () => {
+      await expect(getProject(people.consultant, orgId, projectId)).rejects.toBeInstanceOf(NotFoundError);
+      expect(await listProjects(people.consultant, orgId)).toHaveLength(0);
+    });
+
+    it('hides the organisation from outsiders', async () => {
+      const outsider = await tx(async (db) => {
+        const r = await db.query(
+          `INSERT INTO app_user (email, name, password_hash) VALUES ('out@example.test', 'Out Sider', 'x') RETURNING id`,
+        );
+        return { userId: r.rows[0].id as string, name: 'Out Sider', email: 'out@example.test' };
+      });
+      await expect(getProject(outsider, orgId, projectId)).rejects.toBeInstanceOf(NotFoundError);
+      await expect(listMembers(outsider, orgId)).rejects.toBeInstanceOf(NotFoundError);
+    });
+
+    it('lets a project manager edit projects but not the organisation', async () => {
+      const pm = people.project_manager;
+      await updateProject(pm, scope(), {
+        name: 'S/4HANA Finance Rollout',
+        description: 'Edited by the PM',
+        startDate: '2027-01-01',
+        endDate: '2027-12-31',
+        healthOverride: 'amber',
+      });
+      const view = await getProject(pm, orgId, projectId);
+      expect(view.project.description).toBe('Edited by the PM');
+      expect(view.project.health_override).toBe('amber');
+      expect(view.project.budget).toBe('2500000.00');
+      await expect(updateOrg(pm, orgId, { name: 'Nope' })).rejects.toBeInstanceOf(PermissionError);
+    });
+
+    it('refuses Admin as a project role', async () => {
+      await expect(setProjectMember(owner, scope(), people.consultant.userId, ['admin'])).rejects.toMatchObject({
+        key: 'error.roleNotForProjects',
+      });
+    });
+
+    it('unites the permissions of several project roles', async () => {
+      const p = people.test_manager;
+      await setProjectMember(owner, scope(), p.userId, ['test_manager', 'cutover_manager']);
+      expect(await can(pool(), p, 'test.delete', scope())).toBe(true);
+      expect(await can(pool(), p, 'cutover.edit', scope())).toBe(true);
+      expect(await can(pool(), p, 'migration.edit', scope())).toBe(false);
+      expect(await can(pool(), p, 'project.edit', scope())).toBe(false);
+    });
+
+    it('gives the sponsor approvals and nothing else', async () => {
+      const s = people.executive_sponsor;
+      expect(await can(pool(), s, 'gate.decide', scope())).toBe(true);
+      expect(await can(pool(), s, 'change.approve', scope())).toBe(true);
+      expect(await can(pool(), s, 'task.edit', scope())).toBe(false);
+    });
+
+    it('applies "view as role" to an admin and refuses it to others', async () => {
+      await setViewAs(ownerToken, owner, orgId, 'viewer');
+      const asViewer = (await actorFromToken(ownerToken))!;
+      await expect(addPhase(asViewer, scope(), 'Extra')).rejects.toBeInstanceOf(PermissionError);
+      expect((await getProject(asViewer, orgId, projectId)).access.viewingAs).toBe('viewer');
+      await setViewAs(ownerToken, asViewer, orgId, null);
+      const back = (await actorFromToken(ownerToken))!;
+      expect(await can(pool(), back, 'project.edit', scope())).toBe(true);
+
+      const pmToken = await signIn('project_manager@example.test', PASSWORD);
+      await expect(setViewAs(pmToken, people.project_manager, orgId, 'admin')).rejects.toMatchObject({ status: 403 });
+    });
+  });
+
+  describe('project settings', () => {
+    const scope = () => ({ orgId, projectId });
+
+    it('renames, adds and removes phases, but keeps a phase a gate uses', async () => {
+      const view = await getProject(owner, orgId, projectId);
+      await renamePhase(owner, scope(), view.phases[0].id, 'Discovery');
+      const added = await addPhase(owner, scope(), 'Optimise');
+      let phases = (await getProject(owner, orgId, projectId)).phases;
+      expect(phases.map((p) => p.name)).toEqual(['Discovery', 'Prepare', 'Explore', 'Realize', 'Deploy', 'Run', 'Optimise']);
+      await expect(removePhase(owner, scope(), view.phases[0].id)).rejects.toMatchObject({ key: 'error.phaseUsedByGate' });
+      await removePhase(owner, scope(), added);
+      phases = (await getProject(owner, orgId, projectId)).phases;
+      expect(phases).toHaveLength(6);
+    });
+
+    it('switches a module off but never Summary', async () => {
+      await setModule(owner, scope(), 'training', false);
+      const view = await getProject(owner, orgId, projectId);
+      expect(view.modules.find((m) => m.key === 'training')!.enabled).toBe(false);
+      await expect(setModule(owner, scope(), 'summary', false)).rejects.toMatchObject({ key: 'error.moduleFixed' });
+    });
+
+    it('protects the owner and removes a member from their projects too', async () => {
+      await expect(removeMember(owner, orgId, owner.userId)).rejects.toMatchObject({ key: 'error.ownerFixed' });
+      await removeMember(owner, orgId, people.stakeholder.userId);
+      await expect(getProject(people.stakeholder, orgId, projectId)).rejects.toBeInstanceOf(NotFoundError);
+    });
+
+    it('numbers records per project and type', async () => {
+      const ids = await tx(async (db) => [
+        await nextRecordId(db, 'TW', projectId, 'RISK'),
+        await nextRecordId(db, 'TW', projectId, 'RISK'),
+        await nextRecordId(db, 'TW', projectId, 'ISS'),
+      ]);
+      expect(ids).toEqual(['TW-RISK-001', 'TW-RISK-002', 'TW-ISS-001']);
+    });
+  });
+
+  describe('registers', () => {
+    const scope = () => ({ orgId, projectId });
+    let riskId: string;
+
+    it('creates a risk with a record number, defaults and an audit entry', async () => {
+      riskId = await saveRecord(owner, scope(), 'risk', null, {
+        title: 'Legacy data quality is unknown',
+        category: 'data_migration',
+        probability: '3',
+        impact: '4',
+        owner_user_id: people.project_manager.userId,
+        mitigation: 'Profile the top ten objects in Explore',
+      });
+      const [risk] = await listRecords(owner, scope(), 'risk');
+      expect(risk.record_no).toBe('TW-RISK-003');
+      expect(risk.status).toBe('open');
+      expect(risk.probability).toBe(3);
+      expect(risk.raised_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(await count(`SELECT count(*) AS n FROM audit_log WHERE entity_type = 'risk' AND entity_id = $1 AND action = 'created'`, [riskId])).toBe(1);
+    });
+
+    it('rejects missing, invalid and foreign values', async () => {
+      const base = { title: 'X', probability: '2', impact: '2' };
+      await expect(saveRecord(owner, scope(), 'risk', null, { ...base, title: ' ' })).rejects.toMatchObject({ key: 'error.fieldRequired' });
+      await expect(saveRecord(owner, scope(), 'risk', null, { ...base, category: 'nonsense' })).rejects.toMatchObject({ key: 'error.fieldInvalid' });
+      await expect(saveRecord(owner, scope(), 'risk', null, { ...base, impact: '5' })).rejects.toMatchObject({ key: 'error.fieldInvalid' });
+      await expect(saveRecord(owner, scope(), 'risk', null, { ...base, target_date: '31/12/2027' })).rejects.toMatchObject({ key: 'error.fieldInvalid' });
+      // A task from another project is not a valid link.
+      const other = (await listProjects(owner, orgId)).find((p) => p.id !== projectId)!;
+      const foreignGate = (await listGates(owner, orgId, other.id))[0];
+      await expect(saveRecord(owner, scope(), 'risk', null, { ...base, task_id: foreignGate.id })).rejects.toMatchObject({ key: 'error.fieldInvalid' });
+      await expect(saveRecord(owner, scope(), 'risk', null, { ...base, status: 'converted' })).rejects.toMatchObject({ key: 'error.convertOnly' });
+      await expect(saveRecord(owner, scope(), 'nonsense', null, base)).rejects.toBeInstanceOf(NotFoundError);
+    });
+
+    it('records which fields an edit changed, and nothing when nothing changed', async () => {
+      const before = await count(`SELECT count(*) AS n FROM audit_log WHERE entity_id = $1`, [riskId]);
+      const [risk] = await listRecords(owner, scope(), 'risk');
+      await saveRecord(owner, scope(), 'risk', riskId, { ...risk });
+      expect(await count(`SELECT count(*) AS n FROM audit_log WHERE entity_id = $1`, [riskId])).toBe(before);
+      await saveRecord(owner, scope(), 'risk', riskId, { ...risk, status: 'mitigating' });
+      const log = await pool().query(`SELECT details FROM audit_log WHERE entity_id = $1 ORDER BY id DESC LIMIT 1`, [riskId]);
+      expect(log.rows[0].details.changed).toEqual(['status']);
+    });
+
+    it('applies each role\'s permissions to the registers', async () => {
+      const viewer = people.viewer;
+      const consultant = people.consultant;
+      await setProjectMember(owner, scope(), consultant.userId, ['consultant']);
+      await expect(saveRecord(viewer, scope(), 'risk', null, { title: 'No', probability: '1', impact: '1' })).rejects.toBeInstanceOf(PermissionError);
+      await expect(saveRecord(consultant, scope(), 'risk', null, { title: 'No', probability: '1', impact: '1' })).rejects.toBeInstanceOf(PermissionError);
+      const issueId = await saveRecord(consultant, scope(), 'issue', null, { title: 'Transport failed in QA', reported_by_user_id: consultant.userId });
+      await expect(saveRecord(consultant, scope(), 'issue', issueId, { title: 'Edited' })).rejects.toBeInstanceOf(PermissionError);
+      await expect(deleteRecord(people.test_manager, scope(), 'issue', issueId)).rejects.toBeInstanceOf(PermissionError);
+      await deleteRecord(owner, scope(), 'issue', issueId);
+      expect(await listRecords(viewer, scope(), 'issue')).toHaveLength(0);
+      expect((await getLookups(viewer, scope())).phase).toHaveLength(6);
+    });
+
+    it('converts a risk into a linked issue', async () => {
+      const issueId = await convertRiskToIssue(owner, scope(), riskId);
+      const issue = (await listRecords(owner, scope(), 'issue')).find((i) => i.id === issueId)!;
+      expect(issue.severity).toBe('critical');
+      expect(issue.priority).toBe('critical');
+      expect(issue.source_risk_id).toBe(riskId);
+      expect(issue.assignee_user_id).toBe(people.project_manager.userId);
+      expect(String(issue.description)).toContain('Profile the top ten objects');
+      expect((await listRecords(owner, scope(), 'risk')).find((r) => r.id === riskId)!.status).toBe('converted');
+      await expect(convertRiskToIssue(owner, scope(), riskId)).rejects.toMatchObject({ key: 'error.alreadyConverted' });
+    });
+
+    it('needs a resolution to close an issue', async () => {
+      const [issue] = await listRecords(owner, scope(), 'issue');
+      await expect(saveRecord(owner, scope(), 'issue', issue.id, { ...issue, status: 'closed' })).rejects.toMatchObject({ key: 'error.resolutionRequired' });
+      await saveRecord(owner, scope(), 'issue', issue.id, { ...issue, status: 'closed', resolution: 'Cleansed at source' });
+      expect((await listRecords(owner, scope(), 'issue'))[0].resolution_date).toMatch(/^\d{4}/);
+    });
+
+    it('lets an assignee complete their own action and nobody else\'s', async () => {
+      const consultant = people.consultant;
+      const mine = await saveRecord(owner, scope(), 'action', null, { description: 'Send the data profile', assignee_user_id: consultant.userId, due_date: '2027-02-01' });
+      const theirs = await saveRecord(owner, scope(), 'action', null, { description: 'Book the workshop', assignee_user_id: owner.userId, due_date: '2027-02-01' });
+      await expect(completeActions(consultant, scope(), [theirs])).rejects.toBeInstanceOf(PermissionError);
+      expect(await completeActions(consultant, scope(), [mine])).toBe(1);
+      const done = (await listRecords(owner, scope(), 'action')).find((a) => a.id === mine)!;
+      expect(done.status).toBe('completed');
+      expect(done.completed_date).toMatch(/^\d{4}/);
+      expect(await completeActions(owner, scope(), [mine, theirs])).toBe(1);
+    });
+
+    it('edits and reschedules plan tasks, with a milestone on one day', async () => {
+      const view = await getProject(owner, orgId, projectId);
+      const id = await saveRecord(owner, scope(), 'task', null, {
+        name: 'Extra workshop', phase_id: view.phases[2].id, start_date: '2027-03-01', end_date: '2027-03-05', status: 'completed', progress: '10',
+      });
+      let task = (await listRecords(owner, scope(), 'task')).find((x) => x.id === id)!;
+      expect(task.progress).toBe(100);
+      await expect(saveRecord(owner, scope(), 'task', id, { ...task, end_date: '2027-02-01' })).rejects.toMatchObject({ key: 'error.endBeforeStart' });
+      await saveRecord(owner, scope(), 'task', id, { ...task, is_milestone: true, milestone_type: 'other' });
+      task = (await listRecords(owner, scope(), 'task')).find((x) => x.id === id)!;
+      expect(task.start_date).toBe(task.end_date);
+      await expect(saveRecord(people.test_manager, scope(), 'task', id, { ...task })).rejects.toBeInstanceOf(PermissionError);
+      expect(await setBaseline(owner, scope())).toBeGreaterThan(30);
+      expect((await listRecords(owner, scope(), 'task')).every((x) => x.baseline_end === x.end_date)).toBe(true);
+      await deleteRecord(owner, scope(), 'task', id);
+    });
+  });
+
+  describe('plan import', () => {
+    const scope = () => ({ orgId, projectId });
+    const row = (name: string, more: Record<string, unknown> = {}) => ({ name, start_date: '2027-04-05', end_date: '2027-04-09', ...more });
+    const taskCount = () => count('SELECT count(*) AS n FROM task WHERE project_id = $1', [projectId]);
+
+    it('adds tasks after the existing ones, with the form\'s rules and an audit entry each', async () => {
+      const before = await taskCount();
+      const view = await getProject(owner, orgId, projectId);
+      const result = await importPlan(people.project_manager, scope(), {
+        source: 'plan.xlsx',
+        replace: false,
+        rows: [
+          row('Imported one', { phase_id: view.phases[1].id, assignee_user_id: people.consultant.userId, status: 'completed', progress: 20 }),
+          row('Imported gate', { is_milestone: true, milestone_type: 'go_live', start_date: '2027-04-01' }),
+        ],
+      });
+      expect(result).toEqual({ created: 2, deleted: 0 });
+      expect(await taskCount()).toBe(before + 2);
+      const tasks = await listRecords(owner, scope(), 'task');
+      const one = tasks.find((x) => x.name === 'Imported one')!;
+      const gate = tasks.find((x) => x.name === 'Imported gate')!;
+      expect(one).toMatchObject({ progress: 100, priority: 'medium', phase_id: view.phases[1].id, created_by: people.project_manager.userId });
+      expect(gate).toMatchObject({ is_milestone: true, start_date: '2027-04-09', end_date: '2027-04-09' });
+      expect(Number(gate.sort)).toBe(Number(one.sort) + 1);
+      expect(await count(`SELECT count(*) AS n FROM audit_log WHERE entity_type = 'task' AND action = 'created' AND details->>'import' = 'plan.xlsx'`)).toBe(2);
+    });
+
+    it('saves nothing when one row is refused, and names the row', async () => {
+      const before = await taskCount();
+      const view = await getProject(owner, orgId, projectId);
+      // A phase of another project in the same organisation.
+      const foreign = await pool().query('SELECT id FROM phase WHERE project_id <> $1 LIMIT 1', [projectId]);
+      const foreignPhase = foreign.rows[0].id as string;
+      const attempt = (bad: Record<string, unknown>) =>
+        importPlan(owner, scope(), { source: 'bad.csv', replace: false, rows: [row('Good', { phase_id: view.phases[0].id }), row('Bad', bad)] });
+      await expect(attempt({ end_date: '2027-01-01' })).rejects.toMatchObject({ key: 'error.importRow', vars: { n: 2 } });
+      await expect(attempt({ phase_id: foreignPhase })).rejects.toMatchObject({ key: 'error.importRow' });
+      await expect(attempt({ status: 'sideways' })).rejects.toBeInstanceOf(ValidationError);
+      await expect(attempt({ name: '' })).rejects.toBeInstanceOf(ValidationError);
+      await expect(importPlan(owner, scope(), { source: 'x', replace: false, rows: [] })).rejects.toMatchObject({ key: 'error.importEmpty' });
+      await expect(importPlan(owner, scope(), { source: 'x', replace: false, rows: Array.from({ length: 2001 }, (_, i) => row(`T${i}`)) }))
+        .rejects.toMatchObject({ key: 'error.importTooMany' });
+      expect(await taskCount()).toBe(before);
+    });
+
+    it('is closed to roles without the import permission, and to other organisations', async () => {
+      const input = { source: 'x.csv', replace: false, rows: [row('Sneaky')] };
+      await expect(importPlan(people.test_manager, scope(), input)).rejects.toBeInstanceOf(PermissionError);
+      await expect(importPlan(people.viewer, scope(), input)).rejects.toBeInstanceOf(PermissionError);
+      const found = await pool().query(`SELECT id FROM app_user WHERE email = 'out@example.test'`);
+      const outsider: Actor = { userId: found.rows[0].id, name: 'Out Sider', email: 'out@example.test' };
+      await expect(importPlan(outsider, scope(), input)).rejects.toBeInstanceOf(NotFoundError);
+    });
+
+    it('replaces the plan, keeps linked risks and imports a large file in one go', async () => {
+      const before = await taskCount();
+      const victim = (await listRecords(owner, scope(), 'task'))[0];
+      const riskId = await saveRecord(owner, scope(), 'risk', null, { title: 'Linked to a task', task_id: victim.id });
+      const result = await importPlan(owner, scope(), {
+        source: 'big.xml',
+        replace: true,
+        rows: Array.from({ length: 450 }, (_, i) => row(`Bulk ${i + 1}`)),
+      });
+      expect(result).toEqual({ created: 450, deleted: before });
+      const tasks = await listRecords(owner, scope(), 'task');
+      expect(tasks).toHaveLength(450);
+      expect(new Set(tasks.map((x) => x.sort)).size).toBe(450);
+      expect((await listRecords(owner, scope(), 'risk')).find((x) => x.id === riskId)!.task_id).toBeNull();
+      expect(await count(`SELECT count(*) AS n FROM audit_log WHERE entity_type = 'task' AND action = 'deleted' AND details->>'import' = 'big.xml'`)).toBe(before);
+    });
+  });
+
+  describe('scope, build and documents', () => {
+    const scope = () => ({ orgId, projectId });
+    const pm = () => people.project_manager;
+    const sponsor = () => people.executive_sponsor;
+    const find = async (register: string, id: string) => (await listRecords(owner, scope(), register)).find((x) => x.id === id)!;
+
+    it('starts a system conversion and an upgrade from their own templates', async () => {
+      const make = (projectType: string) => createProject(owner, orgId, { name: `Type ${projectType}`, projectType, startDate: '2027-01-01', endDate: '2027-12-31' });
+      const on = async (id: string) => (await getProject(owner, orgId, id)).modules.filter((m) => m.enabled).map((m) => m.key);
+      const conversion = await make('system_conversion');
+      let tasks = await listTasks(owner, orgId, conversion);
+      expect([tasks.filter((x) => !x.is_milestone).length, tasks.filter((x) => x.is_milestone).length]).toEqual([25, 7]);
+      expect(tasks.some((x) => x.name === 'Convert the production system')).toBe(true);
+      expect(await on(conversion)).toEqual(expect.arrayContaining(['conversion_runs', 'simplification_items', 'custom_code', 'scope']));
+      const gates = await listGates(owner, orgId, conversion);
+      expect(gates).toHaveLength(6);
+      expect(gates.flatMap((g) => g.criteria)).toHaveLength(29);
+
+      const upgrade = await make('upgrade');
+      tasks = await listTasks(owner, orgId, upgrade);
+      expect([tasks.filter((x) => !x.is_milestone).length, tasks.filter((x) => x.is_milestone).length]).toEqual([20, 6]);
+      const modules = await on(upgrade);
+      expect(modules).toEqual(expect.arrayContaining(['conversion_runs', 'custom_code']));
+      for (const off of ['scope', 'migration', 'training', 'simplification_items']) expect(modules).not.toContain(off);
+      expect(await count('SELECT count(*) AS n FROM project_workstream WHERE project_id = $1', [upgrade])).toBe(32);
+      const runId = await saveRecord(owner, { orgId, projectId: upgrade }, 'conversion_run', null, { title: 'Sandbox upgrade', run_type: 'sandbox', planned_downtime_hours: '36.5' });
+      expect((await listRecords(owner, { orgId, projectId: upgrade }, 'conversion_run'))[0]).toMatchObject({ id: runId, record_no: expect.stringMatching(/-RUN-001$/), planned_downtime_hours: '36.50' });
+      await setProjectMember(owner, { orgId, projectId: upgrade }, people.test_manager.userId, ['test_manager']);
+      await expect(saveRecord(people.test_manager, { orgId, projectId: upgrade }, 'custom_code_item', null, { title: 'ZFI_REPORT' })).rejects.toBeInstanceOf(PermissionError);
+    });
+
+    it('keeps the scope register to those who may edit scope', async () => {
+      const id = await saveRecord(pm(), scope(), 'scope', null, { title: 'Order to cash for the UAE entity', in_baseline: true });
+      expect(await find('scope', id)).toMatchObject({ category: 'in_scope', priority: 'must_have', status: 'pending_review', in_baseline: true });
+      await expect(saveRecord(people.consultant, scope(), 'scope', id, { title: 'Mine now' })).rejects.toBeInstanceOf(PermissionError);
+    });
+
+    it('sends a change request through approval and adds its money to the revised budget', async () => {
+      const input = { title: 'Add intercompany billing', description: 'Requested by finance', change_type: 'scope_addition', requested_by_user_id: pm().userId, budget_impact: '50000', timeline_impact_days: '10' };
+      const id = await saveRecord(pm(), scope(), 'change', null, input);
+      expect((await find('change', id)).record_no).toMatch(/-CR-001$/);
+      await expect(saveRecord(pm(), scope(), 'change', id, { ...input, status: 'implemented' })).rejects.toMatchObject({ key: 'error.implementNeedsApproval' });
+      expect(revisedBudget(2_500_000, (await listRecords(owner, scope(), 'change')) as never)).toBe(2_500_000);
+
+      await requestApproval(pm(), scope(), 'change', id, sponsor().userId);
+      expect(await find('change', id)).toMatchObject({ status: 'under_review', approval_status: 'pending' });
+      expect((await myWork(sponsor(), orgId)).approvals.map((a) => [a.id, a.module])).toContainEqual([id, 'changes']);
+      await expect(saveRecord(owner, scope(), 'change', id, { ...input, status: 'approved' })).rejects.toMatchObject({ key: 'error.approvalPending' });
+      await expect(answerApproval(pm(), scope(), 'change', id, 'approve')).rejects.toBeInstanceOf(PermissionError);
+      await answerApproval(sponsor(), scope(), 'change', id, 'approve', 'Within contingency');
+
+      const approved = await find('change', id);
+      expect(approved).toMatchObject({ status: 'approved', approval_status: 'approved', approved_by_user_id: sponsor().userId, budget_impact: '50000.00' });
+      expect(approved.approved_date).toBeTruthy();
+      expect(revisedBudget(2_500_000, (await listRecords(owner, scope(), 'change')) as never)).toBe(2_550_000);
+
+      // Once decided, the figure is fixed for everyone but approvers.
+      await setProjectMember(owner, scope(), people.consultant.userId, ['consultant', 'change_manager']);
+      await expect(saveRecord(people.consultant, scope(), 'change', id, { ...approved, budget_impact: '1' })).rejects.toBeInstanceOf(PermissionError);
+      await saveRecord(pm(), scope(), 'change', id, { ...approved, status: 'implemented' });
+      expect(revisedBudget(2_500_000, (await listRecords(owner, scope(), 'change')) as never)).toBe(2_550_000);
+      await setProjectMember(owner, scope(), people.consultant.userId, ['consultant']);
+    });
+
+    it('hides the money on a change request from roles that cannot see the budget', async () => {
+      const userId = await addMember(owner, orgId, { name: 'Sam Stakeholder', email: 'sam.stakeholder@example.test', role: 'stakeholder', password: PASSWORD });
+      await setProjectMember(owner, scope(), userId, ['stakeholder']);
+      const seen = await listRecords({ userId, name: 'Sam Stakeholder', email: 'sam.stakeholder@example.test' }, scope(), 'change');
+      expect(seen).toHaveLength(1);
+      expect(seen[0].budget_impact).toBeNull();
+      expect(seen[0].timeline_impact_days).toBe(10);
+    });
+
+    let docId: string;
+    let buildId: string;
+
+    it('lets a consultant edit the WRICEF objects they own, and no others', async () => {
+      const view = await getProject(owner, orgId, projectId);
+      const ws = (await getLookups(owner, scope())).workstream[0].id;
+      const base = { object_type: 'interface', workstream_id: ws };
+      await expect(saveRecord(people.consultant, scope(), 'build', null, { ...base, title: 'Not allowed' })).rejects.toBeInstanceOf(PermissionError);
+      await expect(saveRecord(owner, scope(), 'build', null, { title: 'No workstream', object_type: 'report' })).rejects.toMatchObject({ key: 'error.fieldRequired' });
+      buildId = await saveRecord(owner, scope(), 'build', null, { ...base, title: 'Bank statement interface', technical_owner_user_id: people.consultant.userId });
+      const other = await saveRecord(owner, scope(), 'build', null, { ...base, title: 'Dunning form', object_type: 'form' });
+      expect(await find('build', buildId)).toMatchObject({ record_no: expect.stringMatching(/-WR-001$/), complexity: 'medium', fs_status: 'not_started' });
+      await saveRecord(people.consultant, scope(), 'build', buildId, { ...(await find('build', buildId)), dev_status: 'in_progress', transport_dev: 'DEVK900123' });
+      expect(await find('build', buildId)).toMatchObject({ dev_status: 'in_progress', transport_dev: 'DEVK900123' });
+      await expect(saveRecord(people.consultant, scope(), 'build', other, { ...(await find('build', other)), notes: 'x' })).rejects.toBeInstanceOf(PermissionError);
+      await expect(deleteRecord(people.consultant, scope(), 'build', buildId)).rejects.toBeInstanceOf(PermissionError);
+      expect(view.modules.find((m) => m.key === 'build')!.enabled).toBe(true);
+    });
+
+    it('moves a WRICEF stage when its specification document changes status', async () => {
+      docId = await saveRecord(owner, scope(), 'document', null, { title: 'FS: bank statement interface', doc_type: 'functional_spec' });
+      // Linking the document takes the stage out of manual control.
+      await saveRecord(owner, scope(), 'build', buildId, { ...(await find('build', buildId)), fs_document_id: docId, fs_status: 'approved' });
+      expect((await find('build', buildId)).fs_status).toBe('in_progress');
+      const doc = await find('document', docId);
+      await saveRecord(owner, scope(), 'document', docId, { ...doc, status: 'in_review' });
+      expect((await find('build', buildId)).fs_status).toBe('reviewed');
+      await saveRecord(owner, scope(), 'document', docId, { ...doc, status: 'approved' });
+      const build = await find('build', buildId);
+      expect(build.fs_status).toBe('approved');
+      expect(build.ts_status).toBe('not_started');
+      expect(await count(`SELECT count(*) AS n FROM audit_log WHERE entity_type = 'build' AND entity_id = $1 AND details->>'fromDocument' = $2`, [buildId, docId])).toBe(2);
+      // Archiving the document leaves the stage where it was.
+      await saveRecord(owner, scope(), 'document', docId, { ...doc, status: 'archived' });
+      expect((await find('build', buildId)).fs_status).toBe('approved');
+    });
+
+    it('stores files as versions and serves them back to project members only', async () => {
+      process.env.STORAGE_DIR = mkdtempSync(path.join(tmpdir(), 'tuffy-test-'));
+      const bytes = (text: string) => new TextEncoder().encode(text);
+      expect(await addVersion(people.consultant, scope(), docId, { fileName: '../../etc/FS v1.docx', bytes: bytes('first draft') })).toBe(1);
+      expect(await addVersion(owner, scope(), docId, { fileName: 'FS v2.docx', bytes: bytes('second draft'), note: 'After review' })).toBe(2);
+      const versions = (await listVersions(owner, scope())).filter((v) => v.document_id === docId);
+      expect(versions.map((v) => [v.version, v.file_name, v.uploader])).toEqual([[2, 'FS v2.docx', 'Olive Owner'], [1, 'FS v1.docx', 'Person consultant']]);
+      expect((await find('document', docId)).version).toBe(2);
+      const file = await getVersionFile(people.viewer, scope(), versions[1].id);
+      expect([file.fileName, file.bytes.toString()]).toEqual(['FS v1.docx', 'first draft']);
+
+      await expect(addVersion(people.viewer, scope(), docId, { fileName: 'x.txt', bytes: bytes('x') })).rejects.toBeInstanceOf(PermissionError);
+      await expect(addVersion(owner, scope(), docId, { fileName: 'empty.txt', bytes: new Uint8Array() })).rejects.toMatchObject({ key: 'error.fileEmpty' });
+      const found = await pool().query(`SELECT id FROM app_user WHERE email = 'out@example.test'`);
+      const outsider: Actor = { userId: found.rows[0].id, name: 'Out Sider', email: 'out@example.test' };
+      await expect(getVersionFile(outsider, scope(), versions[0].id)).rejects.toBeInstanceOf(NotFoundError);
+      // A version of another project is not reachable through this one.
+      const otherProject = (await pool().query('SELECT id FROM project WHERE id <> $1 LIMIT 1', [projectId])).rows[0].id as string;
+      await expect(getVersionFile(owner, { orgId, projectId: otherProject }, versions[0].id)).rejects.toBeInstanceOf(NotFoundError);
+
+      // Deleting the document removes its files and unlinks the WRICEF object.
+      await deleteRecord(owner, scope(), 'document', docId);
+      await expect(getVersionFile(owner, scope(), versions[0].id)).rejects.toBeInstanceOf(NotFoundError);
+      expect((await find('build', buildId)).fs_document_id).toBeNull();
+    });
+
+    it('links tasks, and refuses a link to itself, a duplicate and a loop', async () => {
+      const [a, b, c] = await listRecords(owner, scope(), 'task');
+      const link = (from: string, to: string, more = {}) => saveRecord(pm(), scope(), 'dependency', null, { predecessor_id: from, successor_id: to, ...more });
+      const id = await link(a.id, b.id, { lag_days: '2' });
+      await link(b.id, c.id, { dep_type: 'ss' });
+      expect(await find('dependency', id)).toMatchObject({ dep_type: 'fs', lag_days: 2 });
+      await expect(link(a.id, a.id)).rejects.toMatchObject({ key: 'error.dependencySelf' });
+      await expect(link(a.id, b.id)).rejects.toMatchObject({ key: 'error.dependencyExists' });
+      await expect(link(c.id, a.id)).rejects.toMatchObject({ key: 'error.dependencyLoop' });
+      await expect(link(a.id, '00000000-0000-4000-8000-000000000000')).rejects.toMatchObject({ key: 'error.fieldInvalid' });
+      await expect(saveRecord(people.viewer, scope(), 'dependency', null, { predecessor_id: a.id, successor_id: c.id })).rejects.toBeInstanceOf(PermissionError);
+      const log = await pool().query(`SELECT entity_label FROM audit_log WHERE entity_type = 'dependency' AND entity_id = $1`, [id]);
+      expect(log.rows[0].entity_label).toBe(`${a.name} → ${b.name}`);
+      // Editing a link does not trip over itself.
+      await saveRecord(pm(), scope(), 'dependency', id, { ...(await find('dependency', id)), lag_days: '0' });
+      expect((await find('dependency', id)).lag_days).toBe(0);
+    });
+  });
+
+  describe('approvals', () => {
+    const scope = () => ({ orgId, projectId });
+    let decisionId: string;
+    const sponsor = () => people.executive_sponsor;
+
+    it('sends a decision to a named approver and blocks other routes while it waits', async () => {
+      decisionId = await saveRecord(owner, scope(), 'decision', null, {
+        title: 'Use the standard credit check', description: 'No custom credit logic', category: 'process_design',
+      });
+      await requestApproval(owner, scope(), 'decision', decisionId, sponsor().userId);
+      const d = (await listRecords(owner, scope(), 'decision'))[0];
+      expect(d.status).toBe('under_review');
+      expect(d.approval_status).toBe('pending');
+      await expect(saveRecord(owner, scope(), 'decision', decisionId, { ...d, status: 'approved' })).rejects.toMatchObject({ key: 'error.approvalPending' });
+      await expect(requestApproval(owner, scope(), 'decision', decisionId, owner.userId)).rejects.toMatchObject({ key: 'error.approvalPending' });
+      await expect(answerApproval(owner, scope(), 'decision', decisionId, 'approve')).rejects.toBeInstanceOf(PermissionError);
+      expect((await myWork(sponsor(), orgId)).approvals.map((a) => a.id)).toEqual([decisionId]);
+    });
+
+    it('returns the decision for changes, then approves it on the second round', async () => {
+      await answerApproval(sponsor(), scope(), 'decision', decisionId, 'request_changes', 'Add the exposure limit');
+      let d = (await listRecords(owner, scope(), 'decision'))[0];
+      expect([d.status, d.approval_status, d.approval_comment]).toEqual(['proposed', 'changes_requested', 'Add the exposure limit']);
+      await requestApproval(owner, scope(), 'decision', decisionId, sponsor().userId);
+      await withdrawApproval(owner, scope(), 'decision', decisionId);
+      await expect(answerApproval(sponsor(), scope(), 'decision', decisionId, 'approve')).rejects.toMatchObject({ key: 'error.noApprovalPending' });
+      await requestApproval(owner, scope(), 'decision', decisionId, sponsor().userId);
+      await answerApproval(sponsor(), scope(), 'decision', decisionId, 'approve');
+      d = (await listRecords(owner, scope(), 'decision'))[0];
+      expect([d.status, d.approval_status, d.decided_by_user_id]).toEqual(['approved', 'approved', sponsor().userId]);
+      expect((await myWork(sponsor(), orgId)).approvals).toHaveLength(0);
+    });
+
+    it('lets only approving roles decide a record that has no named approver', async () => {
+      const id = await saveRecord(people.test_manager, scope(), 'decision', null, { title: 'Retest scope', description: 'Regression only', category: 'other' });
+      const d = (await listRecords(owner, scope(), 'decision')).find((x) => x.id === id)!;
+      await expect(saveRecord(people.test_manager, scope(), 'decision', id, { ...d, status: 'approved' })).rejects.toBeInstanceOf(PermissionError);
+      await saveRecord(people.project_manager, scope(), 'decision', id, { ...d, status: 'approved' });
+      await expect(saveRecord(owner, scope(), 'decision', id, { ...d, status: 'superseded' })).rejects.toMatchObject({ key: 'error.supersededByRequired' });
+    });
+  });
+
+  describe('quality gates', () => {
+    const scope = () => ({ orgId, projectId });
+
+    it('follows its criteria, refuses to pass with a mandatory criterion open, then passes and moves the phase', async () => {
+      let gate = (await listGates(owner, orgId, projectId))[0];
+      await expect(updateCriterion(people.viewer, scope(), gate.criteria[0].id, { status: 'met' })).rejects.toBeInstanceOf(PermissionError);
+      await updateCriterion(owner, scope(), gate.criteria[0].id, { status: 'met' });
+      gate = (await listGates(owner, orgId, projectId))[0];
+      expect(gate.status).toBe('in_progress');
+      await expect(decideGate(owner, scope(), gate.id, { decision: 'pass' })).rejects.toMatchObject({ key: 'error.mandatoryOpen' });
+      await expect(decideGate(people.test_manager, scope(), gate.id, { decision: 'fail' })).rejects.toBeInstanceOf(PermissionError);
+      await expect(decideGate(owner, scope(), gate.id, { decision: 'conditional', conditions: 'Sign the SOW' })).rejects.toMatchObject({ key: 'error.conditionsDueFuture' });
+
+      for (const c of gate.criteria.slice(1)) await updateCriterion(owner, scope(), c.id, { status: c.mandatory ? 'met' : 'waived' });
+      gate = (await listGates(owner, orgId, projectId))[0];
+      expect(gate.status).toBe('ready_for_review');
+
+      await decideGate(people.executive_sponsor, scope(), gate.id, { decision: 'pass' });
+      gate = (await listGates(owner, orgId, projectId))[0];
+      expect(gate.status).toBe('passed');
+      const view = await getProject(owner, orgId, projectId);
+      expect(view.phases[view.currentPhaseIndex].name).toBe('Prepare');
+      await expect(decideGate(owner, scope(), gate.id, { decision: 'fail' })).rejects.toMatchObject({ key: 'error.alreadyDecided' });
+    });
+
+    it('passes with conditions, and a failed gate leaves the phase where it was', async () => {
+      const gates = await listGates(owner, orgId, projectId);
+      await decideGate(owner, scope(), gates[1].id, { decision: 'fail', notes: 'Team not released' });
+      expect((await getProject(owner, orgId, projectId)).currentPhaseIndex).toBe(1);
+      await decideGate(owner, scope(), gates[1].id, { decision: 'conditional', conditions: 'Release the team by month end', conditionsDue: '2099-01-01' });
+      const view = await getProject(owner, orgId, projectId);
+      expect(view.phases[view.currentPhaseIndex].name).toBe('Explore');
+      expect((await listGates(owner, orgId, projectId))[1].status).toBe('conditionally_passed');
+    });
+  });
+
+  it('lists the audit log for an admin, newest first, with filters', async () => {
+    const all = await listAudit(owner, orgId, { limit: 1000 });
+    expect(all.length).toBeGreaterThan(100);
+    expect(all[0].id > all[1].id || Number(all[0].id) > Number(all[1].id)).toBe(true);
+    const phases = await listAudit(owner, orgId, { entityType: 'phase', action: 'seeded' });
+    expect(phases).toHaveLength(24);
+    expect(phases.every((r) => r.user_name === 'Olive Owner')).toBe(true);
+  });
+});

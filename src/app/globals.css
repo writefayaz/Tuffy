@@ -1,0 +1,199 @@
+/* Layout only. Colours, fonts and spacing come from the UI5 Horizon theme variables,
+   so light and dark mode follow the theme. */
+:root {
+  /* Purple marks the places where an AI agent is speaking. It is used nowhere else. */
+  --ai-accent: #5d36ff;
+  --ai-accent-2: #a100c2;
+  --ai-accent-soft: #7458ff;
+  --ai-on-accent: #ffffff;
+  --gap: 1rem;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ai-accent: #714fff;
+    --ai-accent-2: #d522bf;
+    --ai-accent-soft: #9d85ff;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--sapBackgroundColor, #f5f6f7);
+  color: var(--sapTextColor, #1d2d3e);
+  font-family: var(--sapFontFamily, '72', Arial, Helvetica, sans-serif);
+  font-size: var(--sapFontSize, 0.875rem);
+}
+a { color: var(--sapLinkColor, #0064d9); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* The window itself never scrolls: the top bar, side menu and footer stay put and only the
+   main area scrolls. */
+.app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+.app-main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.app-footer {
+  padding: 0.5rem 1rem; text-align: center; font-size: 0.75rem;
+  color: var(--sapContent_LabelColor, #556b82);
+  border-top: 1px solid var(--sapGroup_TitleBorderColor, #d9d9d9);
+}
+
+.frame { flex: 1; display: grid; grid-template-columns: auto 1fr; min-height: 0; overflow: hidden; }
+.frame-nav { border-right: 1px solid var(--sapGroup_TitleBorderColor, #d9d9d9); background: var(--sapList_Background, #fff); }
+.frame-nav ui5-side-navigation { height: 100%; box-shadow: none; }
+.frame-main { min-width: 0; min-height: 0; overflow-y: auto; padding: 1.25rem 1.5rem 2rem; }
+.app-main > .frame-main { flex: 1; }
+.frame-nav { min-height: 0; overflow-y: auto; }
+@media (max-width: 720px) {
+  .frame { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .frame-nav { border-right: 0; border-bottom: 1px solid var(--sapGroup_TitleBorderColor, #d9d9d9); }
+  .frame-nav ui5-side-navigation { height: auto; width: 100%; }
+  .frame-main { padding: 1rem; }
+}
+
+.page { max-width: 76rem; margin: 0 auto; width: 100%; }
+.page-narrow { max-width: 44rem; }
+.page-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--gap); margin-bottom: 1.25rem; }
+.page-head p { margin: 0.25rem 0 0; color: var(--sapContent_LabelColor, #556b82); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.stack { display: flex; flex-direction: column; gap: var(--gap); }
+.muted { color: var(--sapContent_LabelColor, #556b82); }
+.small { font-size: 0.8125rem; }
+.spacer { flex: 1; }
+
+.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr)); }
+.grid-tiles { grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
+.tile { padding: 1rem 1.25rem; background: var(--sapTile_Background, #fff); border: 1px solid var(--sapTile_BorderColor, #d9d9d9); border-radius: var(--sapElement_BorderCornerRadius, 0.75rem); }
+.tile h3 { margin: 0 0 0.5rem; font-size: 0.875rem; font-weight: normal; color: var(--sapContent_LabelColor, #556b82); }
+.tile .figure { font-size: 1.75rem; font-weight: bold; line-height: 1.2; }
+a.tile { display: block; color: inherit; }
+a.tile:hover { text-decoration: none; border-color: var(--sapButton_Hover_BorderColor, #0064d9); }
+.card-body { padding: 0 1rem 1rem; }
+
+.form { display: grid; gap: 0.875rem 1.25rem; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); }
+.field { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+.field > * { width: 100%; }
+.field-wide { grid-column: 1 / -1; }
+.field .hint { font-size: 0.75rem; color: var(--sapContent_LabelColor, #556b82); }
+.form-actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1.25rem; }
+
+.section { margin-top: 1.75rem; }
+.section > h2 { font-size: 1rem; margin: 0 0 0.75rem; }
+
+.tabs { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; border-bottom: 1px solid var(--sapGroup_TitleBorderColor, #d9d9d9); margin-bottom: 1.25rem; }
+.tabs a { padding: 0.5rem 0; color: var(--sapContent_LabelColor, #556b82); border-bottom: 0.1875rem solid transparent; }
+.tabs a:hover { text-decoration: none; color: var(--sapTextColor, #1d2d3e); }
+.tabs a[aria-current='page'] { color: var(--sapSelectedColor, #0064d9); border-bottom-color: var(--sapSelectedColor, #0064d9); font-weight: bold; }
+
+.project-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; }
+.project-head h1 { margin: 0; font-size: 1.25rem; }
+.pill { display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0.75rem; border-radius: 1rem; border: 1px solid var(--sapGroup_TitleBorderColor, #d9d9d9); background: var(--sapList_Background, #fff); }
+.dot { width: 0.625rem; height: 0.625rem; border-radius: 50%; display: inline-block; }
+.dot-green { background: var(--sapPositiveColor, #256f3a); }
+.dot-amber { background: var(--sapCriticalColor, #e76500); }
+.dot-red { background: var(--sapNegativeColor, #aa0808); }
+
+.segments { display: flex; gap: 0.1875rem; margin: 0.5rem 0; }
+.segments span { flex: 1; height: 0.375rem; border-radius: 0.1875rem; background: var(--sapField_BorderColor, #c4c6c8); opacity: 0.45; }
+.segments span.on { background: var(--sapSelectedColor, #0064d9); opacity: 1; }
+
+.banner { padding: 0.5rem 1rem; }
+.auth { flex: 1; display: grid; place-items: center; padding: 2rem 1rem; overflow-y: auto; }
+.auth-box { width: 100%; max-width: 26rem; }
+.choice { display: block; width: 100%; text-align: left; padding: 0.875rem 1rem; cursor: pointer; font: inherit; color: inherit;
+  background: var(--sapTile_Background, #fff); border: 1px solid var(--sapTile_BorderColor, #d9d9d9); border-radius: var(--sapElement_BorderCornerRadius, 0.75rem); }
+.choice[aria-pressed='true'] { border-color: var(--sapSelectedColor, #0064d9); box-shadow: inset 0 0 0 1px var(--sapSelectedColor, #0064d9); }
+.choice strong { display: block; margin-bottom: 0.25rem; }
+.steps { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; margin: 0 0 1.5rem; padding: 0; list-style: none; counter-reset: step; }
+.steps li { counter-increment: step; color: var(--sapContent_LabelColor, #556b82); }
+.steps li::before { content: counter(step) '. '; }
+.steps li[aria-current='step'] { color: var(--sapTextColor, #1d2d3e); font-weight: bold; }
+.wizard { display: grid; gap: 1.5rem; grid-template-columns: minmax(0, 1fr) 17rem; align-items: start; }
+@media (max-width: 900px) { .wizard { grid-template-columns: 1fr; } }
+.matrix-wrap { overflow-x: auto; }
+table.matrix { border-collapse: collapse; background: var(--sapList_Background, #fff); font-size: 0.8125rem; }
+table.matrix th, table.matrix td { border: 1px solid var(--sapList_BorderColor, #e5e5e5); padding: 0.375rem 0.5rem; text-align: center; }
+table.matrix th:first-child, table.matrix td:first-child { text-align: left; position: sticky; left: 0; background: var(--sapList_Background, #fff); white-space: nowrap; }
+table.matrix thead th { vertical-align: bottom; background: var(--sapList_HeaderBackground, #fff); }
+table.matrix thead th span { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
+table.matrix tr.group td { font-weight: bold; text-align: left; background: var(--sapList_GroupHeaderBackground, #f5f6f7); }
+
+.checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); }
+
+.h2 { font-size: 1rem; margin: 0 0 0.75rem; }
+.nowrap { white-space: nowrap; }
+ul.plain { margin: 0; padding-left: 1.1rem; }
+.tile-small { padding: 0.625rem 1rem; }
+.tile-small .figure { font-size: 1.375rem; }
+.dialog-wide { width: min(54rem, 86vw); }
+
+/* Register tables: plain tables so that group headings and row clicks stay simple. */
+.reg-wrap { overflow-x: auto; background: var(--sapList_Background, #fff); border: 1px solid var(--sapList_BorderColor, #e5e5e5); border-radius: var(--sapElement_BorderCornerRadius, 0.75rem); }
+table.reg { width: 100%; border-collapse: collapse; }
+table.reg th { text-align: left; font-weight: normal; color: var(--sapContent_LabelColor, #556b82); white-space: nowrap; }
+table.reg th, table.reg td { padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--sapList_BorderColor, #e5e5e5); vertical-align: middle; }
+table.reg tbody tr:last-child td { border-bottom: 0; }
+table.reg tbody tr { cursor: pointer; }
+table.reg tbody tr:hover, table.reg tbody tr:focus-visible { background: var(--sapList_Hover_Background, #eaecee); outline: none; }
+table.reg.reg-static tbody tr, table.reg tr.reg-group { cursor: default; }
+table.reg.reg-static tbody tr:hover { background: none; }
+table.reg tr.reg-group td { font-weight: bold; background: var(--sapList_GroupHeaderBackground, #f5f6f7); }
+table.reg td.reg-title { min-width: 16rem; }
+table.reg td ui5-tag { margin-left: 0.375rem; }
+table.reg td ui5-tag:first-child { margin-left: 0; }
+
+/* Risk heat map. */
+.heat { display: grid; grid-template-columns: auto repeat(4, minmax(3.5rem, 5rem)); gap: 0.25rem; margin: 0.75rem 0 0.5rem; width: fit-content; align-items: center; }
+.heat-axis { font-size: 0.75rem; color: var(--sapContent_LabelColor, #556b82); text-align: center; padding: 0 0.5rem; }
+.heat-cell { height: 2.5rem; border: 2px solid transparent; border-radius: 0.375rem; font: inherit; font-weight: bold; cursor: pointer; color: var(--sapTextColor, #1d2d3e); }
+.heat-cell[aria-pressed='true'] { border-color: var(--sapSelectedColor, #0064d9); }
+.heat-low { background: color-mix(in srgb, var(--sapPositiveColor, #256f3a) 22%, transparent); }
+.heat-medium { background: color-mix(in srgb, var(--sapCriticalColor, #e76500) 22%, transparent); }
+.heat-high { background: color-mix(in srgb, var(--sapCriticalColor, #e76500) 50%, transparent); }
+.heat-critical { background: color-mix(in srgb, var(--sapNegativeColor, #aa0808) 45%, transparent); }
+
+/* Gantt chart. */
+.gantt { display: grid; grid-template-columns: minmax(10rem, 18rem) 1fr; background: var(--sapList_Background, #fff); border: 1px solid var(--sapList_BorderColor, #e5e5e5); border-radius: var(--sapElement_BorderCornerRadius, 0.75rem); overflow: hidden; }
+.gantt-names { border-right: 1px solid var(--sapList_BorderColor, #e5e5e5); min-width: 0; }
+.gantt-scroll { overflow-x: auto; }
+.gantt-canvas { position: relative; min-width: 100%; }
+.gantt-head { height: 1.75rem; position: relative; border-bottom: 1px solid var(--sapList_BorderColor, #e5e5e5); }
+.gantt-tick { position: absolute; top: 0; height: 1.75rem; padding: 0.375rem 0.25rem; font-size: 0.75rem; color: var(--sapContent_LabelColor, #556b82); border-left: 1px solid var(--sapList_BorderColor, #e5e5e5); white-space: nowrap; }
+.gantt-phase { height: 1.75rem; padding: 0.375rem 0.75rem; font-weight: bold; background: var(--sapList_GroupHeaderBackground, #f5f6f7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gantt-name, .gantt-row { height: 1.75rem; display: block; }
+.gantt-name { width: 100%; padding: 0.375rem 0.75rem; text-align: left; font: inherit; color: inherit; background: none; border: 0; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gantt-name:hover { background: var(--sapList_Hover_Background, #eaecee); }
+.gantt-row { position: relative; }
+.gantt-bar { position: absolute; top: 0.4375rem; height: 0.875rem; border-radius: 0.25rem; overflow: hidden; }
+.gantt-progress { display: block; height: 100%; background: rgb(0 0 0 / 28%); }
+.gantt-diamond { position: absolute; top: 0.4375rem; width: 0.875rem; height: 0.875rem; margin-left: -0.4375rem; transform: rotate(45deg); }
+.gantt-key { display: inline-block; width: 0.75rem; height: 0.75rem; border-radius: 0.1875rem; }
+.gantt-not_started { background: var(--sapNeutralElementColor, #788fa6); }
+.gantt-in_progress { background: var(--sapInformativeElementColor, #0070f2); }
+.gantt-completed { background: var(--sapPositiveElementColor, #30914c); }
+.gantt-delayed { background: var(--sapCriticalElementColor, #e76500); }
+.gantt-blocked { background: var(--sapNegativeElementColor, #f53232); }
+.gantt-today { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--sapSelectedColor, #0064d9); z-index: 1; }
+
+/* Plan import */
+.import-heading { margin: 0 0 0.25rem; font-size: 1rem; }
+.import-columns { grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); margin-top: 0.75rem; }
+.import-preview { max-height: 22rem; overflow-y: auto; }
+.import-preview thead th { position: sticky; top: 0; background: var(--sapList_HeaderBackground, #fff); z-index: 1; }
+tr.import-skip td { color: var(--sapContent_LabelColor, #556b82); }
+.import-error { color: var(--sapNegativeTextColor, #aa0808); font-weight: normal; }
+
+/* Dependency arrows on the Gantt chart */
+.gantt-links { position: absolute; top: 0; left: 0; width: 100%; pointer-events: none; z-index: 1; }
+.gantt-link path { stroke: var(--sapContent_LabelColor, #556b82); fill: var(--sapContent_LabelColor, #556b82); stroke-width: 1.25; }
+.gantt-link-conflict path { stroke: var(--sapNegativeElementColor, #f53232); fill: var(--sapNegativeElementColor, #f53232); stroke-width: 1.75; }
+
+/* WRICEF board */
+.board { display: grid; grid-template-columns: repeat(7, minmax(11rem, 1fr)); gap: 0.75rem; overflow-x: auto; align-items: start; }
+.board-col { background: var(--sapList_GroupHeaderBackground, #f5f6f7); border-radius: var(--sapElement_BorderCornerRadius, 0.75rem); padding: 0.625rem; display: flex; flex-direction: column; gap: 0.5rem; min-height: 6rem; }
+.board-col h3 { margin: 0 0 0.125rem; font-size: 0.875rem; }
+.board-card { display: flex; flex-direction: column; gap: 0.25rem; text-align: left; font: inherit; color: inherit; cursor: pointer; padding: 0.625rem; background: var(--sapTile_Background, #fff); border: 1px solid var(--sapTile_BorderColor, #d9d9d9); border-radius: 0.5rem; }
+.board-card:hover, .board-card:focus-visible { border-color: var(--sapButton_Hover_BorderColor, #0064d9); outline: none; }
+.board-dots { display: flex; gap: 0.25rem; }
+.dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--sapNeutralElementColor, #788fa6); opacity: 0.4; }
+.dot-done { background: var(--sapPositiveElementColor, #30914c); opacity: 1; }
+.dot-failed { background: var(--sapNegativeElementColor, #f53232); opacity: 1; }

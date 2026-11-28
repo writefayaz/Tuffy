@@ -1,0 +1,49 @@
+{
+  "name": "tuffy",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Open-source project management for SAP S/4HANA programmes",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/writefayaz/Tuffy.git"
+  },
+  "homepage": "https://github.com/writefayaz/Tuffy",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "db:migrate": "node scripts/migrate.mjs"
+  },
+  "dependencies": {
+    "@ui5/webcomponents": "^2.29.0",
+    "@ui5/webcomponents-base": "^2.29.0",
+    "@ui5/webcomponents-fiori": "^2.29.0",
+    "@ui5/webcomponents-icons": "^2.29.0",
+    "@ui5/webcomponents-react": "^2.29.0",
+    "fast-xml-parser": "^5.12.1",
+    "fflate": "^0.8.3",
+    "next": "^15.5.29",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "^3.3.7",
+    "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^15.5.29",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
+  }
+}
