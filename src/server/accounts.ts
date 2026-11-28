@@ -55,7 +55,7 @@ export async function signUp(input: { name: string; email: string; password: str
   });
 }
 
-async function createSession(db: Db, userId: string): Promise<string> {
+export async function createSession(db: Db, userId: string): Promise<string> {
   const token = randomBytes(32).toString('base64url');
   await db.query(
     `INSERT INTO session (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(days => $3))`,

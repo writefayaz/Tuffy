@@ -266,3 +266,7 @@ dl.proposal > div { display: grid; grid-template-columns: 8rem 1fr; gap: 0.5rem;
 dl.proposal dt { color: var(--sapContent_LabelColor, #556b82); }
 dl.proposal dd { margin: 0; white-space: pre-wrap; }
 blockquote { margin: 0; padding-left: 0.75rem; border-left: 2px solid var(--sapList_BorderColor, #e5e5e5); }
+
+/* Single sign-on button on the sign-in page */
+.sso-button { display: block; padding: 0.5rem 1rem; text-align: center; font-weight: bold; color: var(--sapButton_TextColor, #0064d9); border: 1px solid var(--sapButton_BorderColor, #0064d9); border-radius: var(--sapButton_BorderCornerRadius, 0.5rem); }
+.sso-button:hover { text-decoration: none; background: var(--sapButton_Hover_Background, #eaecee); }

@@ -31,7 +31,8 @@
     "passwordHint": "At least {n} characters",
     "noAccount": "No account? Ask an administrator of your organisation to add you.",
     "haveAccount": "I already have an account",
-    "needAccount": "Create an account"
+    "needAccount": "Create an account",
+    "signInWith": "Sign in with {name}"
   },
   "orgs": {
     "title": "Organisations",
@@ -502,7 +503,14 @@
     "aiTooLong": "The answer was too long to finish. Try with less text.",
     "aiUnreadable": "The AI answered in a form that could not be read. Try again.",
     "notesTooShort": "Paste at least a sentence or two of notes.",
-    "notesTooLong": "The notes are too long. Up to {n} characters can be read at once."
+    "notesTooLong": "The notes are too long. Up to {n} characters can be read at once.",
+    "ssoUnavailable": "The identity provider could not be reached. Try again, or sign in with your password.",
+    "ssoFailed": "Single sign-on did not complete. Try again.",
+    "ssoExpired": "The sign-in took too long or was started in another window. Try again.",
+    "ssoDomain": "Your email address is not in a domain that may sign in here.",
+    "ssoNoEmail": "The identity provider did not send an email address, so your account could not be found.",
+    "ssoEmailUnverified": "The identity provider has not confirmed your email address, so your account could not be matched. Ask an administrator.",
+    "ssoNoAccount": "You have no account here yet. Ask an administrator of your organisation to add you, then sign in again."
   },
   "field": {
     "record_no": "No.",

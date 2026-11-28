@@ -27,10 +27,12 @@ First public version. Not yet tagged as 1.0.
 - Agents: gate readiness and cutover by rules; RAID, health and status report drafts by
   AI, off by default. An agent only proposes.
 - A sample programme that fills every module.
+- Single sign-on with OpenID Connect.
 
 ### Known gaps
 
-- No e-signature, single sign-on, project export and import, or email notifications.
+- No e-signature, project export and import, or email notifications.
+- Single sign-on has been tested against a stand-in provider, not yet against a real one.
 - No Excel import for test cases and cutover activities.
 - Dashboards have five widget types and no present mode.
 - One language (English); all text is in a translation file.

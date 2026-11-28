@@ -7,7 +7,17 @@ import { signInAction, signUpAction } from '@/app/actions';
 import { ErrorStrip, Field, useAction } from '@/components/ui';
 import { t } from '@/i18n';
 
-export function SignInForm({ allowSignUp, firstAccount }: { allowSignUp: boolean; firstAccount: boolean }) {
+export function SignInForm({
+  allowSignUp,
+  firstAccount,
+  ssoName,
+  ssoError,
+}: {
+  allowSignUp: boolean;
+  firstAccount: boolean;
+  ssoName: string | null;
+  ssoError: string | null;
+}) {
   const router = useRouter();
   const [mode, setMode] = useState<'in' | 'up'>(firstAccount ? 'up' : 'in');
   const [name, setName] = useState('');
@@ -30,7 +40,7 @@ export function SignInForm({ allowSignUp, firstAccount }: { allowSignUp: boolean
             <h1 style={{ fontSize: '1.125rem', margin: '0.5rem 0 0' }}>{title}</h1>
             {mode === 'up' && firstAccount ? <Text>{t('auth.firstAccountText')}</Text> : null}
             <div>
-              <ErrorStrip error={error} />
+              <ErrorStrip error={error ?? ssoError} />
               <div className="stack">
                 {mode === 'up' ? (
                   <Field label={t('auth.name')} required>
@@ -55,6 +65,12 @@ export function SignInForm({ allowSignUp, firstAccount }: { allowSignUp: boolean
             <Button design="Emphasized" disabled={pending} onClick={() => submit()}>
               {mode === 'in' ? t('auth.signIn') : t('auth.signUp')}
             </Button>
+            {ssoName && mode === 'in' ? (
+              // A plain link: the browser must leave the app for the identity provider.
+              <a className="sso-button" href="/api/auth/sso/start">
+                {t('auth.signInWith', { name: ssoName })}
+              </a>
+            ) : null}
             {allowSignUp && !firstAccount ? (
               <Link
                 onClick={() => {

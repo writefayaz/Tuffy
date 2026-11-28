@@ -58,6 +58,8 @@ method.
   use AI and are off by default: one reads meeting notes and proposes risks, issues,
   actions and decisions; one writes a health opinion; one drafts a status report. An AI
   agent only proposes, and a person accepts, edits or rejects each proposal.
+- Single sign-on with OpenID Connect, set up per installation for your own identity
+  provider. Password sign-in stays available.
 - Risk-to-issue conversion, bulk completion of actions, and an approval flow for decisions.
 - Quality gates: update criteria, then pass, pass with conditions or fail. Passing moves
   the project to its next phase.
@@ -70,7 +72,7 @@ method.
 - "View as role", so an administrator can check what each role sees.
 - Light and dark mode.
 
-Not built yet: e-signature, single sign-on, project export and import, and email notifications. Their tabs are
+Not built yet: e-signature, project export and import, and email notifications. Their tabs are
 visible and marked as not built.
 
 ## Guides
@@ -78,6 +80,7 @@ visible and marked as not built.
 - [Install](docs/install.md)
 - [Administrator guide](docs/admin-guide.md)
 - [User guide, by role](docs/user-guide.md)
+- [Single sign-on](docs/sso.md)
 - [Roadmap](ROADMAP.md) and [changelog](CHANGELOG.md)
 
 ## Run it
