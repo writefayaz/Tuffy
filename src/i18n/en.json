@@ -1,9 +1,8 @@
 {
   "app": {
     "name": "Tuffy",
-    "tagline": "Open-source project management for SAP S/4HANA programmes",
-    "disclaimer": "Community project. Not an SAP product.",
-    "source": "Source code",
+    "tagline": "Project management for SAP S/4HANA programmes",
+    "disclaimer": "Not an SAP product.",
     "signOut": "Sign out",
     "save": "Save",
     "cancel": "Cancel",
@@ -32,7 +31,9 @@
     "noAccount": "No account? Ask an administrator of your organisation to add you.",
     "haveAccount": "I already have an account",
     "needAccount": "Create an account",
-    "signInWith": "Sign in with {name}"
+    "signInWith": "Sign in with {name}",
+    "signingOut": "Signing you out…",
+    "withPassword": "Sign in with a Tuffy password instead"
   },
   "orgs": {
     "title": "Organisations",

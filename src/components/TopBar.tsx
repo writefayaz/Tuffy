@@ -45,8 +45,8 @@ export function TopBar({ userName, userEmail }: { userName: string; userEmail: s
           </Button>
           <Button
             onClick={async () => {
-              await signOutAction();
-              router.replace('/sign-in');
+              const result = await signOutAction();
+              router.replace(result.ok ? result.data.next : '/sign-in');
               router.refresh();
             }}
           >

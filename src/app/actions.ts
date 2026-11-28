@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { t } from '@/i18n';
+import { clerkSettings } from '@/lib/clerkSettings';
 import * as accounts from '@/server/accounts';
 import * as agents from '@/server/agents';
 import type { Actor } from '@/server/actor';
@@ -64,6 +65,8 @@ export async function signOutAction() {
     const token = await sessionToken();
     if (token) await accounts.signOut(token);
     await clearSessionCookie();
+    // With Clerk login on, the browser must also end its Clerk session; the caller goes there next.
+    return { next: clerkSettings() ? '/sign-out' : '/sign-in' };
   });
 }
 

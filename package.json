@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
+    "@clerk/nextjs": "^7.10.10",
     "@ui5/webcomponents": "^2.29.0",
     "@ui5/webcomponents-base": "^2.29.0",
     "@ui5/webcomponents-fiori": "^2.29.0",

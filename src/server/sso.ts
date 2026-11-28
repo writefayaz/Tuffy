@@ -126,7 +126,11 @@ export async function readCallback(settings: SsoSettings, callbackUrl: URL, pend
  * session. Order: the stored link to this provider identity; else an existing account with
  * the same email, if that email can be trusted; else a new account, if that is allowed.
  */
-export async function signInWithSso(settings: SsoSettings, claims: SsoClaims): Promise<string> {
+export async function signInWithSso(
+  settings: Pick<SsoSettings, 'autoCreate' | 'trustEmail' | 'allowedDomains'>,
+  claims: SsoClaims,
+  via: 'sso' | 'clerk' = 'sso',
+): Promise<string> {
   if (settings.allowedDomains.length > 0) {
     const domain = claims.email?.split('@')[1] ?? '';
     if (!settings.allowedDomains.includes(domain)) throw new AppError('error.ssoDomain', 403);
@@ -153,13 +157,13 @@ export async function signInWithSso(settings: SsoSettings, claims: SsoClaims): P
           'INSERT INTO app_user (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id',
           [claims.email, claims.name ?? claims.email.split('@')[0], await hashPassword(randomBytes(32).toString('base64url'))],
         );
-        await audit(db, { userId: created!.id }, { orgId: null, action: 'created', entityType: 'user', entityId: created!.id, label: claims.name ?? claims.email, details: { via: 'sso' } });
+        await audit(db, { userId: created!.id }, { orgId: null, action: 'created', entityType: 'user', entityId: created!.id, label: claims.name ?? claims.email, details: { via } });
         user = { id: created!.id, disabled: false };
       }
       await db.query('INSERT INTO user_identity (issuer, subject, user_id) VALUES ($1, $2, $3)', [claims.issuer, claims.subject, user.id]);
     }
     if (user.disabled) throw new AppError('error.signInFailed', 401);
-    await audit(db, { userId: user.id }, { orgId: null, action: 'login', entityType: 'user', entityId: user.id, details: { via: 'sso' } });
+    await audit(db, { userId: user.id }, { orgId: null, action: 'login', entityType: 'user', entityId: user.id, details: { via } });
     return createSession(db, user.id);
   });
 }

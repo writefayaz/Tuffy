@@ -31,6 +31,8 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       # Optional: single sign-on. See docs/sso.md.
       APP_URL: ${APP_URL:-}
+      CLERK_PUBLISHABLE_KEY: ${CLERK_PUBLISHABLE_KEY:-}
+      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-}
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
