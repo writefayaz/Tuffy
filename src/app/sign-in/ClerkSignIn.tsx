@@ -2,7 +2,6 @@
 
 import { SignIn } from '@clerk/nextjs';
 import { MessageStrip } from '@ui5/webcomponents-react';
-import Link from 'next/link';
 import { t } from '@/i18n';
 
 /** Sign-in and sign-up through Clerk. Afterwards Clerk sends the browser on to open the Tuffy session. */
@@ -20,9 +19,7 @@ export function ClerkSignIn({ problem }: { problem: string | null }) {
           </MessageStrip>
         ) : null}
         <SignIn routing="hash" withSignUp forceRedirectUrl="/api/auth/clerk" signUpForceRedirectUrl="/api/auth/clerk" />
-        <Link className="small" href="/sign-in?password=1">
-          {t('auth.withPassword')}
-        </Link>
+        {/* The password form is still at /sign-in?password=1, but is not linked from here. */}
       </div>
     </div>
   );
