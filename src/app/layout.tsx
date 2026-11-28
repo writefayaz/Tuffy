@@ -29,7 +29,23 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       {/* Clerk is only loaded when its keys are set. */}
-      <body>{clerk ? <ClerkProvider publishableKey={clerk.publishableKey}>{page}</ClerkProvider> : page}</body>
+      <body>
+        {clerk ? (
+          // Every Clerk flow is told where Tuffy's own pages are. Otherwise Clerk falls back to the
+          // addresses set on the Clerk application, which may belong to another site.
+          <ClerkProvider
+            publishableKey={clerk.publishableKey}
+            signInUrl="/sign-in"
+            signUpUrl="/sign-in"
+            signInForceRedirectUrl="/api/auth/clerk"
+            signUpForceRedirectUrl="/api/auth/clerk"
+            signInFallbackRedirectUrl="/api/auth/clerk"
+            signUpFallbackRedirectUrl="/api/auth/clerk"
+            afterSignOutUrl="/sign-in"
+          >
+            {page}
+          </ClerkProvider>
+        ) : page}</body>
     </html>
   );
 }

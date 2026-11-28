@@ -2,8 +2,9 @@
 
 import { Avatar, Button, Popover, ShellBar, Text, Title } from '@ui5/webcomponents-react';
 import { useRouter } from 'next/navigation';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { signOutAction } from '@/app/actions';
+import { applyTheme, storedTheme, type AppTheme } from '@/app/providers';
 import { t } from '@/i18n';
 
 function initials(name: string) {
@@ -19,6 +20,8 @@ export function TopBar({ userName, userEmail }: { userName: string; userEmail: s
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
+  const [theme, setThemeState] = useState<AppTheme>('light');
+  useEffect(() => setThemeState(storedTheme()), []);
 
   return (
     <>
@@ -42,6 +45,17 @@ export function TopBar({ userName, userEmail }: { userName: string; userEmail: s
           </div>
           <Button design="Transparent" onClick={() => router.push('/orgs')}>
             {t('nav.organisations')}
+          </Button>
+          <Button
+            design="Transparent"
+            icon={theme === 'dark' ? 'light-mode' : 'dark-mode'}
+            onClick={() => {
+              const next: AppTheme = theme === 'dark' ? 'light' : 'dark';
+              applyTheme(next);
+              setThemeState(next);
+            }}
+          >
+            {theme === 'dark' ? t('app.themeLight') : t('app.themeDark')}
           </Button>
           <Button
             onClick={async () => {

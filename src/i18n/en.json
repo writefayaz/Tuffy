@@ -17,7 +17,9 @@
     "all": "All",
     "saved": "Saved",
     "comingSoon": "This module is not built yet",
-    "comingSoonText": "{module} arrives in a later release. Its tab is shown so you can see where it will live. Switch it off under Settings, Modules if you do not need it."
+    "comingSoonText": "{module} arrives in a later release. Its tab is shown so you can see where it will live. Switch it off under Settings, Modules if you do not need it.",
+    "themeLight": "Switch to light theme",
+    "themeDark": "Switch to dark theme"
   },
   "auth": {
     "signIn": "Sign in",

@@ -8,12 +8,10 @@
   --ai-on-accent: #ffffff;
   --gap: 1rem;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ai-accent: #714fff;
-    --ai-accent-2: #d522bf;
-    --ai-accent-soft: #9d85ff;
-  }
+:root[data-theme='dark'] {
+  --ai-accent: #714fff;
+  --ai-accent-2: #d522bf;
+  --ai-accent-soft: #9d85ff;
 }
 
 * { box-sizing: border-box; }
