@@ -47,6 +47,13 @@ method.
 - Training: courses, audiences and sessions, with readiness.
 - Templates for a phased rollout (with a waves register) and a support contract (with a
   service-level register), next to new implementation, system conversion and upgrade.
+- Status reports: generated from the project's figures, edited as a draft, then frozen.
+  A final report never changes, whatever happens to the project afterwards.
+- A portfolio view of every project you can open, with six tables (status, budget,
+  schedule, RAID, quality, resources) and totals in the organisation's reporting
+  currency, using exchange rates you enter by hand.
+- Dashboards built from templates (executive, RAID, testing, cutover, budget) with five
+  kinds of widget. Reports and dashboards print to PDF from the browser.
 - Risk-to-issue conversion, bulk completion of actions, and an approval flow for decisions.
 - Quality gates: update criteria, then pass, pass with conditions or fail. Passing moves
   the project to its next phase.
@@ -59,7 +66,7 @@ method.
 - "View as role", so an administrator can check what each role sees.
 - Light and dark mode.
 
-Not built yet: e-signature, status reports, dashboards, the portfolio view and AI agents. Their tabs are
+Not built yet: e-signature and AI agents. Their tabs are
 visible and marked as not built.
 
 ## Run it

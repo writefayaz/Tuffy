@@ -5,10 +5,13 @@ import { t } from '@/i18n';
 import * as accounts from '@/server/accounts';
 import type { Actor } from '@/server/actor';
 import { AppError } from '@/server/errors';
+import * as dashboards from '@/server/dashboards';
 import * as delivery from '@/server/delivery';
 import * as money from '@/server/money';
 import * as orgs from '@/server/orgs';
 import * as planImport from '@/server/planImport';
+import * as portfolio from '@/server/portfolio';
+import * as reports from '@/server/reports';
 import * as projects from '@/server/projects';
 import * as records from '@/server/records';
 import { clearSessionCookie, currentActor, sessionToken, setSessionCookie } from '@/server/session';
@@ -197,4 +200,42 @@ export async function testCaseToIssueAction(scope: Scope, caseId: string) {
 
 export async function generateRunbookAction(scope: Scope) {
   return withActor((actor) => delivery.generateRunbook(actor, scope));
+}
+
+// ---------------------------------------------------------------- reporting and portfolio
+
+export async function generateReportAction(scope: Scope, input: { reportType: string; periodStart: string; periodEnd: string }) {
+  return withActor((actor) => reports.generateReport(actor, scope, input));
+}
+
+export async function updateReportAction(scope: Scope, id: string, input: reports.ReportText & { refresh?: boolean }) {
+  return withActor((actor) => reports.updateReport(actor, scope, id, input));
+}
+
+export async function finalizeReportAction(scope: Scope, id: string) {
+  return withActor((actor) => reports.finalizeReport(actor, scope, id));
+}
+
+export async function deleteReportAction(scope: Scope, id: string) {
+  return withActor((actor) => reports.deleteReport(actor, scope, id));
+}
+
+export async function setRateAction(orgId: string, input: { currency: string; rate: number; asOf: string }) {
+  return withActor((actor) => portfolio.setRate(actor, orgId, input));
+}
+
+export async function createDashboardAction(scope: Scope, input: { name: string; template: string; visibility: string }) {
+  return withActor((actor) => dashboards.createDashboard(actor, scope, input));
+}
+
+export async function deleteDashboardAction(scope: Scope, id: string) {
+  return withActor((actor) => dashboards.deleteDashboard(actor, scope, id));
+}
+
+export async function addWidgetAction(scope: Scope, id: string, input: { title: string; type: string; source: string; groupBy?: string }) {
+  return withActor((actor) => dashboards.addWidget(actor, scope, id, input));
+}
+
+export async function removeWidgetAction(scope: Scope, id: string, widgetId: string) {
+  return withActor((actor) => dashboards.removeWidget(actor, scope, id, widgetId));
 }

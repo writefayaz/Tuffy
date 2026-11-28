@@ -16,6 +16,9 @@ import { addVersion, getVersionFile, listVersions } from '@/server/documents';
 import { revisedBudget } from '@/lib/rules';
 import { getForecast, listAllocations, loadForecast, setAllocation } from '@/server/money';
 import { can } from '@/server/permissions';
+import { getPortfolio, setRate } from '@/server/portfolio';
+import { addWidget, createDashboard, getDashboard, listDashboards, removeWidget } from '@/server/dashboards';
+import { deleteReport, finalizeReport, generateReport, listReports, updateReport } from '@/server/reports';
 import { importPlan } from '@/server/planImport';
 import { deleteRecord, getLookups, listRecords, saveRecord } from '@/server/records';
 import {
@@ -944,12 +947,136 @@ suite('data layer', () => {
     });
   });
 
+  describe('reporting and portfolio', () => {
+    const scope = () => ({ orgId, projectId });
+    const pm = () => people.project_manager;
+    const period = { reportType: 'weekly', periodStart: '2027-06-07', periodEnd: '2027-06-13' };
+    let reportId: string;
+
+    it('generates a draft report that only report writers can see', async () => {
+      await expect(generateReport(people.viewer, scope(), period)).rejects.toBeInstanceOf(PermissionError);
+      await expect(generateReport(pm(), scope(), { ...period, periodEnd: '2027-06-01' })).rejects.toMatchObject({ key: 'error.endBeforeStart' });
+      reportId = await generateReport(pm(), scope(), period);
+      const report = (await listReports(pm(), scope()))[0];
+      expect(report).toMatchObject({ id: reportId, status: 'draft', record_no: expect.stringMatching(/-SR-001$/) });
+      expect(report.snapshot.project.name).toBe('S/4HANA Finance Rollout');
+      expect(report.snapshot.health.overall).toBe('red');
+      expect(report.snapshot.budget).toMatchObject({ bac: 90_000 });
+      expect(report.snapshot.risks.length).toBeGreaterThan(0);
+      expect(await listReports(people.viewer, scope())).toEqual([]);
+    });
+
+    it('lets the writer edit and refresh a draft', async () => {
+      await updateReport(pm(), scope(), reportId, { commentary: 'Integration testing is two weeks behind.', achievements: 'Mock load 1 reconciled.' });
+      const before = (await listReports(pm(), scope()))[0];
+      expect(before.commentary).toBe('Integration testing is two weeks behind.');
+      await saveRecord(owner, scope(), 'risk', null, { title: 'Key user leaves during UAT', probability: '4', impact: '4' });
+      await updateReport(pm(), scope(), reportId, { refresh: true });
+      const after = (await listReports(pm(), scope()))[0];
+      expect(after.snapshot.risks[0]).toMatchObject({ title: 'Key user leaves during UAT', score: 16, level: 'critical' });
+      expect(after.commentary).toBe('Integration testing is two weeks behind.');
+    });
+
+    it('freezes a final report: it does not change when the project does', async () => {
+      await expect(finalizeReport(people.test_manager, scope(), reportId)).rejects.toBeInstanceOf(PermissionError);
+      await finalizeReport(pm(), scope(), reportId);
+      const frozen = (await listReports(owner, scope()))[0];
+      expect(frozen).toMatchObject({ status: 'final', finalized_by_name: 'Person project_manager' });
+
+      // The project moves on: a new top risk, more budget, a renamed project.
+      await saveRecord(owner, scope(), 'risk', null, { title: 'Data centre move clashes with cutover', probability: '4', impact: '4' });
+      await saveRecord(owner, scope(), 'budget_line', null, { description: 'Extra funding', category: 'contingency', planned_amount: '500000' });
+      const view = await getProject(owner, orgId, projectId);
+      await updateProject(owner, scope(), { name: 'Renamed Programme', startDate: view.project.start_date, endDate: view.project.end_date });
+
+      const later = (await listReports(owner, scope()))[0];
+      expect(later.snapshot).toEqual(frozen.snapshot);
+      expect(later.snapshot.project.name).toBe('S/4HANA Finance Rollout');
+      expect(later.snapshot.budget).toMatchObject({ bac: 90_000 });
+
+      for (const change of [() => updateReport(owner, scope(), reportId, { commentary: 'Rewritten' }), () => updateReport(owner, scope(), reportId, { refresh: true }), () => finalizeReport(owner, scope(), reportId), () => deleteReport(owner, scope(), reportId)]) {
+        await expect(change()).rejects.toMatchObject({ key: 'error.reportFinal' });
+      }
+      // Readers now see it; one who may not see the budget gets it without the money.
+      expect(await listReports(people.viewer, scope())).toHaveLength(1);
+      const sam: Actor = { userId: (await pool().query(`SELECT id FROM app_user WHERE email = 'sam.stakeholder@example.test'`)).rows[0].id, name: 'Sam', email: 'sam.stakeholder@example.test' };
+      expect((await listReports(sam, scope()))[0].snapshot.budget).toBeNull();
+      // A draft can still be deleted.
+      const draft = await generateReport(pm(), scope(), period);
+      await deleteReport(pm(), scope(), draft);
+      expect(await listReports(owner, scope())).toHaveLength(1);
+    });
+
+    it('adds the portfolio up in the reporting currency and names projects without a rate', async () => {
+      const aed = await createProject(owner, orgId, { name: 'Gulf rollout', projectType: 'custom', startDate: '2027-01-01', endDate: '2027-12-31', budget: 2_000_000, currency: 'AED' });
+      await saveRecord(owner, { orgId, projectId: aed }, 'cost', null, { description: 'Licences', category: 'software_subscriptions', amount: '100000', cost_date: '2027-02-01' });
+      let p = await getPortfolio(owner, orgId, '2027-06-15');
+      expect(p.totals.missingRate).toEqual(['Gulf rollout']);
+      const usd = p.rows.filter((r) => r.currency === 'USD');
+      expect(p.totals.bac).toBe(usd.reduce((n, r) => n + r.money!.bac, 0));
+
+      await expect(setRate(people.project_manager, orgId, { currency: 'AED', rate: 0.2723, asOf: '2027-06-01' })).rejects.toBeInstanceOf(PermissionError);
+      await expect(setRate(owner, orgId, { currency: 'USD', rate: 1, asOf: '2027-06-01' })).rejects.toMatchObject({ key: 'error.rateForReporting' });
+      await setRate(owner, orgId, { currency: 'aed', rate: 0.2723, asOf: '2027-06-01' });
+      p = await getPortfolio(owner, orgId, '2027-06-15');
+      expect(p.totals.missingRate).toEqual([]);
+      const gulf = p.rows.find((r) => r.name === 'Gulf rollout')!;
+      expect(gulf.money).toMatchObject({ bac: 2_000_000, actual: 100_000 });
+      // The totals are exactly the project figures, each converted at its rate.
+      const sum = (key: 'bac' | 'actual') => Math.round(p.rows.reduce((n, r) => n + r.money![key] * (r.currency === 'AED' ? 0.2723 : 1), 0) * 100) / 100;
+      expect([p.totals.bac, p.totals.actual]).toEqual([sum('bac'), sum('actual')]);
+      expect(p.totals.counted).toBe(p.rows.length);
+
+      const main = p.rows.find((r) => r.id === projectId)!;
+      // The extra funding from the last test brought the project back inside its budget.
+      expect(main).toMatchObject({ health: 'green', lastReport: '2027-06-13' });
+      expect(main.quality).toMatchObject({ gatesTotal: 6, passRate: 0, defects: 1, readiness: 25 });
+      expect(main.raid.critical).toBeGreaterThanOrEqual(2);
+
+      // Someone who cannot see budgets gets the projects without the money, and no totals.
+      const viewerSees = await getPortfolio(people.executive_sponsor, orgId, '2027-06-15');
+      expect(viewerSees.rows.length).toBe(p.rows.length);
+    });
+  });
+
+  it('builds dashboards from templates, keeps private ones private, and hides data a role may not see', async () => {
+    const scope = { orgId, projectId };
+    await expect(createDashboard(people.viewer, scope, { name: 'Shared', template: 'raid', visibility: 'main' })).rejects.toBeInstanceOf(PermissionError);
+    const mine = await createDashboard(people.viewer, scope, { name: 'My view', template: 'budget', visibility: 'private' });
+    const main = await createDashboard(owner, scope, { name: 'Steering', template: 'raid', visibility: 'main' });
+    expect((await listDashboards(owner, scope)).map((d) => d.name)).toEqual(['Steering']);
+    expect((await listDashboards(people.viewer, scope)).map((d) => d.name)).toEqual(['Steering', 'My view']);
+    await expect(getDashboard(owner, scope, mine)).rejects.toBeInstanceOf(NotFoundError);
+
+    const data = await getDashboard(owner, scope, main);
+    expect(data.widgets).toHaveLength(7);
+    const openRisks = await pool().query(`SELECT count(*) AS n FROM risk WHERE project_id = $1 AND status IN ('open', 'mitigating', 'escalated')`, [projectId]);
+    expect(data.widgets[0]).toMatchObject({ widget: { title: 'Open risks' }, data: { kind: 'numbers', value: Number(openRisks.rows[0].n) } });
+    const chart = data.widgets.find((w) => w.data.kind === 'chart')!.data as { bars: { value: number }[] };
+    expect(chart.bars.reduce((n, b) => n + b.value, 0)).toBe(Number(openRisks.rows[0].n));
+
+    await expect(addWidget(people.viewer, scope, main, { title: 'Sneak', type: 'numbers', source: 'risk' })).rejects.toBeInstanceOf(PermissionError);
+    await expect(addWidget(owner, scope, main, { title: 'Bad', type: 'numbers', source: 'app_user' })).rejects.toBeInstanceOf(ValidationError);
+    await addWidget(people.viewer, scope, mine, { title: 'Tasks', type: 'battery', source: 'task' });
+    const own = await getDashboard(people.viewer, scope, mine);
+    expect(own.canChange).toBe(true);
+    expect(own.widgets.at(-1)!.data).toMatchObject({ kind: 'battery', total: 450 });
+    await removeWidget(people.viewer, scope, mine, own.widgets[0].widget.id);
+    expect((await getDashboard(people.viewer, scope, mine)).widgets).toHaveLength(own.widgets.length - 1);
+
+    // A budget dashboard shared with the project shows no money to a role that may not see the budget.
+    const money = await createDashboard(owner, scope, { name: 'Money', template: 'budget', visibility: 'main' });
+    const sam: Actor = { userId: (await pool().query(`SELECT id FROM app_user WHERE email = 'sam.stakeholder@example.test'`)).rows[0].id, name: 'Sam', email: 'sam.stakeholder@example.test' };
+    expect((await getDashboard(sam, scope, money)).widgets.every((w) => w.data.kind === 'unavailable')).toBe(true);
+    expect((await getDashboard(owner, scope, money)).widgets[1].data).toMatchObject({ kind: 'numbers', value: 39_200 });
+  });
+
   it('lists the audit log for an admin, newest first, with filters', async () => {
     const all = await listAudit(owner, orgId, { limit: 1000 });
     expect(all.length).toBeGreaterThan(100);
     expect(all[0].id > all[1].id || Number(all[0].id) > Number(all[1].id)).toBe(true);
     const phases = await listAudit(owner, orgId, { entityType: 'phase', action: 'seeded' });
-    expect(phases).toHaveLength(36);
+    expect(phases).toHaveLength(42);
     expect(phases.every((r) => r.user_name === 'Olive Owner')).toBe(true);
   });
 });

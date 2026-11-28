@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { formatDate, t } from '@/i18n';
 import { fromDayNumber, toDayNumber } from '@/lib/dates';
 import { myWork, type WorkItem } from '@/server/delivery';
+import { getOrg } from '@/server/orgs';
 import { orNotFound } from '@/server/page';
 import { requireActor } from '@/server/session';
 
@@ -14,7 +15,11 @@ function endOfWeek(today: string): string {
 
 export default async function HomePage({ params }: { params: Promise<{ orgId: string }> }) {
   const { orgId } = await params;
-  const data = await orNotFound(myWork(await requireActor(), orgId));
+  const actor = await requireActor();
+  const data = await orNotFound(myWork(actor, orgId));
+  // Someone who is only a sponsor comes here to approve, so that is all they are shown.
+  const { access } = await getOrg(actor, orgId);
+  const sponsorOnly = access.roles.length > 0 && access.roles.every((r) => r === 'executive_sponsor');
   const sunday = endOfWeek(data.today);
   const overdue = data.work.filter((w) => w.overdue);
   const thisWeek = data.work.filter((w) => !w.overdue && w.due && w.due <= sunday);
@@ -26,6 +31,7 @@ export default async function HomePage({ params }: { params: Promise<{ orgId: st
     ['risksIssues', data.risksAndIssues],
     ['later', later],
   ];
+  if (sponsorOnly) sections.splice(0, sections.length, ['waiting', data.approvals]);
   const nothing = sections.every(([, items]) => items.length === 0);
 
   return (

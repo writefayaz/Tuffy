@@ -379,7 +379,7 @@ export interface ProjectView {
   budgetHealth: Rag | null;
 }
 
-async function loadTasks(db: Db, projectId: string): Promise<Task[]> {
+export async function loadTasks(db: Db, projectId: string): Promise<Task[]> {
   return rows<Task>(
     db,
     `SELECT t.id, t.phase_id, t.name, t.status, t.priority, t.start_date, t.end_date, t.progress, t.is_milestone,

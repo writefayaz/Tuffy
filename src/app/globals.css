@@ -221,3 +221,39 @@ table.alloc td.reg-title { min-width: 11rem; }
 /* Date and time fields (cutover, training sessions) */
 .dt-input { box-sizing: border-box; min-width: 0; height: 2.25rem; padding: 0 0.5rem; font: inherit; color: var(--sapField_TextColor, inherit); background: var(--sapField_Background, #fff); border: 1px solid var(--sapField_BorderColor, #89919a); border-radius: var(--sapField_BorderCornerRadius, 0.25rem); color-scheme: light dark; }
 .dt-input:focus { outline: 2px solid var(--sapContent_FocusColor, #0064d9); outline-offset: 1px; }
+
+/* Status reports */
+.report-layout { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: var(--gap); align-items: start; }
+@media (max-width: 900px) { .report-layout { grid-template-columns: 1fr; } }
+.report-list { display: flex; flex-direction: column; gap: 0.375rem; }
+.report-list a > span { display: block; margin-top: 0.125rem; }
+.report-list a { display: block; padding: 0.625rem 0.75rem; color: inherit; border: 1px solid var(--sapTile_BorderColor, #d9d9d9); border-radius: 0.5rem; background: var(--sapTile_Background, #fff); }
+.report-list a:hover { text-decoration: none; border-color: var(--sapButton_Hover_BorderColor, #0064d9); }
+.report-list a[aria-current='page'] { border-color: var(--sapSelectedColor, #0064d9); box-shadow: inset 3px 0 0 var(--sapSelectedColor, #0064d9); }
+.report { display: flex; flex-direction: column; gap: 1.25rem; }
+.report-head { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
+.report h2 { margin: 0 0 0.25rem; font-size: 1.25rem; }
+.report h3 { margin: 0 0 0.375rem; font-size: 0.9375rem; font-weight: bold; color: inherit; }
+.report-text { margin: 0; white-space: pre-wrap; }
+table.report-table td { padding: 0.25rem 0.75rem 0.25rem 0; border: 0; }
+@media print {
+  .no-print, .frame > :first-child, ui5-shellbar, .tabs, .viewas, footer, nextjs-portal { display: none !important; }
+  html, body, .frame, .frame-main { height: auto !important; overflow: visible !important; display: block !important; background: #fff !important; color: #000 !important; }
+  .report-layout { display: block; }
+  .tile { border: 0; padding: 0; }
+}
+
+/* Dashboards */
+.dash { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); align-items: start; }
+.dash-s { grid-column: span 1; }
+.dash-m { grid-column: span 2; }
+.dash-wide { grid-column: 1 / -1; }
+@media (max-width: 900px) { .dash { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dash-m { grid-column: 1 / -1; } }
+.dash-figure { margin-top: 0.5rem; }
+.battery { height: 0.75rem; margin: 0.375rem 0; border-radius: 0.375rem; background: var(--sapList_GroupHeaderBackground, #f5f6f7); overflow: hidden; }
+.battery span { display: block; height: 100%; background: var(--sapPositiveElementColor, #30914c); }
+.bars { display: flex; flex-direction: column; gap: 0.375rem; margin-top: 0.5rem; }
+.bars li { display: grid; grid-template-columns: minmax(6rem, 11rem) 1fr 3.5rem; gap: 0.5rem; align-items: center; font-size: 0.8125rem; }
+.bars-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bars-track { height: 0.75rem; border-radius: 0.25rem; background: var(--sapList_GroupHeaderBackground, #f5f6f7); overflow: hidden; }
+.bars-track span { display: block; height: 100%; background: var(--sapInformativeElementColor, #0070f2); }
