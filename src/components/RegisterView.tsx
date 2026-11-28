@@ -16,11 +16,13 @@ import {
   TextArea,
 } from '@ui5/webcomponents-react';
 import { useRouter } from 'next/navigation';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   answerApprovalAction,
   completeActionsAction,
   convertRiskAction,
+  generateRunbookAction,
+  testCaseToIssueAction,
   deleteRecordAction,
   requestApprovalAction,
   saveRecordAction,
@@ -30,7 +32,8 @@ import {
 import { Gantt } from '@/components/Gantt';
 import { PlanImport } from '@/components/PlanImport';
 import { ConfirmButton, ErrorStrip, Field, useAction } from '@/components/ui';
-import { formatDate, t } from '@/i18n';
+import { formatDate, formatDateTime, t } from '@/i18n';
+import { behindADelay, latestCycle, readiness, testStats, varianceHours, weightedTarget, type Activity, type Load } from '@/lib/delivery';
 import { daysBetween } from '@/lib/dates';
 import { downloadFile, XLSX_TYPE } from '@/lib/download';
 import { isRef, REGISTERS, type FieldDef, type Lookups, type RecordRow } from '@/lib/registers';
@@ -44,7 +47,7 @@ export interface RegisterProps {
   registerKey: string;
   rows: RecordRow[];
   lookups: Lookups;
-  can: { create: boolean; edit: boolean; delete: boolean; approve: boolean; convert: boolean; completeOwn: boolean; baseline: boolean; import: boolean; editOwn: boolean; upload: boolean };
+  can: { create: boolean; edit: boolean; delete: boolean; approve: boolean; convert: boolean; completeOwn: boolean; baseline: boolean; import: boolean; editOwn: boolean; upload: boolean; raiseIssue: boolean };
   meId: string;
   today: string;
   baselineSetAt?: string | null;
@@ -54,6 +57,8 @@ export interface RegisterProps {
   /** For documents: every stored file, newest first within a document. */
   versions?: { id: string; document_id: string; version: number; file_name: string; size_bytes: string; note: string | null; uploaded_at: string; uploader: string | null }[];
   currency?: string;
+  /** Leaves out the summary figures, for a register shown under the tab's main one. */
+  hideTiles?: boolean;
   /** Values for a new record that opens as soon as the screen loads. */
   prefill?: Record<string, unknown>;
   /** For resources: the monthly allocations. */
@@ -65,7 +70,8 @@ export interface RegisterProps {
 const LEVEL_DESIGN = { low: 'Neutral', medium: 'Information', high: 'Critical', critical: 'Negative' } as const;
 const STATUS_DESIGN: Record<string, 'Positive' | 'Negative' | 'Critical' | 'Information' | 'Neutral'> = {
   completed: 'Positive', resolved: 'Positive', closed: 'Positive', approved: 'Positive', implemented: 'Positive', done: 'Positive',
-  successful: 'Positive', passed: 'Positive',
+  successful: 'Positive', passed: 'Positive', ready: 'Positive', loaded: 'Positive', live: 'Positive',
+  mapping: 'Information', build: 'Information', testing: 'Information', in_design: 'Information', in_delivery: 'Information', scheduled: 'Information',
   blocked: 'Negative', rejected: 'Negative', escalated: 'Negative', failed: 'Negative',
   successful_with_issues: 'Critical', submitted: 'Information', in_review: 'Information', reviewed: 'Information', code_review: 'Information',
   delayed: 'Critical', mitigating: 'Information', in_progress: 'Information', under_review: 'Information', circulated: 'Information',
@@ -77,6 +83,7 @@ function display(field: FieldDef, value: unknown, lookups: Lookups): string {
   if (field.type === 'level') return t(`opt.${field.levelPrefix}${value}`);
   if (field.type === 'bool') return value ? t('opt.true') : '';
   if (field.type === 'date') return formatDate(String(value));
+  if (field.type === 'datetime') return formatDateTime(String(value));
   if (field.type === 'decimal') return Number(value).toLocaleString('en-GB', { maximumFractionDigits: 2 });
   if (isRef(field.type)) return lookups[field.type].find((x) => x.id === value)?.name ?? '';
   return String(value);
@@ -87,9 +94,18 @@ function slipDays(row: RecordRow): number | null {
 }
 
 const money = (n: number) => n.toLocaleString('en-GB', { maximumFractionDigits: 0 });
+/** A service level is met when the actual figure is on the right side of its target. */
+const slaMet = (r: RecordRow) => (r.higher_is_better ? Number(r.actual_value) >= Number(r.target_value) : Number(r.actual_value) <= Number(r.target_value));
+
+/** The browser's clock as 'YYYY-MM-DDTHH:MM'. */
+function localNow(): string {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
 
 /** The summary figures above each register. */
-function cardsFor(key: string, rows: RecordRow[], today: string): [string, number | string][] {
+function cardsFor(key: string, rows: RecordRow[], today: string, related: RecordRow[] = []): [string, number | string][] {
+  const show = (n: number | null, unit = '%') => (n === null ? '–' : `${n}${unit}`);
   const count = (f: (r: RecordRow) => boolean) => rows.filter(f).length;
   const s = (r: RecordRow) => String(r.status);
   switch (key) {
@@ -199,6 +215,63 @@ function cardsFor(key: string, rows: RecordRow[], today: string): [string, numbe
         ['done', count((r) => s(r) === 'done')],
         ['overdue', count((r) => ['open', 'in_progress'].includes(s(r)) && Boolean(r.target_date) && String(r.target_date) < today)],
       ];
+    case 'scenario':
+    case 'test_case': {
+      const cases = key === 'test_case' ? rows : related;
+      const st = testStats(cases);
+      return [
+        ['testCases', st.total],
+        ['executedPct', show(st.executedPct)],
+        ['passRate', show(st.passRate)],
+        ['failed', st.failed],
+        ['blocked', st.blocked],
+        ['openDefects', cases.filter((c) => c.status === 'failed' && c.issue_id).length],
+      ];
+    }
+    case 'cutover': {
+      const next = rows.find((r) => s(r) === 'not_started');
+      return [
+        ['total', rows.length],
+        ['completed', count((r) => s(r) === 'completed')],
+        ['inProgress', count((r) => s(r) === 'in_progress')],
+        ['delayed', count((r) => s(r) === 'delayed')],
+        ['checkpoints', count((r) => Boolean(r.is_checkpoint))],
+        ['nextUp', next ? `${next.sequence}. ${String(next.title).slice(0, 40)}` : '–'],
+      ];
+    }
+    case 'migration_object': {
+      const latest = latestCycle(related as unknown as Load[]);
+      const target = weightedTarget(rows as unknown as { record_volume: unknown; error_target_pct: unknown }[]);
+      return [
+        ['total', rows.length],
+        ['readyOrLoaded', count((r) => ['ready', 'loaded'].includes(s(r)))],
+        ['blocked', count((r) => s(r) === 'blocked')],
+        ['latestErrorRate', latest ? `${show(latest.errorRate)} (${t(`opt.${latest.cycle}`)})` : '–'],
+        ['targetRate', show(target)],
+        ['latestLoaded', latest ? money(latest.loaded) : '–'],
+      ];
+    }
+    case 'course': {
+      const audiences = related.filter((r) => r.people_to_train !== undefined);
+      const sessions = related.filter((r) => r.session_start !== undefined);
+      const total = (k: string) => audiences.reduce((n, a) => n + Number(a[k] ?? 0), 0);
+      return [
+        ['total', rows.length],
+        ['sessionsScheduled', sessions.filter((x) => s(x) === 'scheduled').length],
+        ['sessionsCompleted', sessions.filter((x) => s(x) === 'completed').length],
+        ['peopleToTrain', total('people_to_train')],
+        ['trained', total('trained')],
+        ['readiness', show(readiness(audiences as unknown as { people_to_train: unknown; trained: unknown }[]))],
+      ];
+    }
+    case 'service_level': {
+      const measured = rows.filter((r) => r.actual_value !== null);
+      return [
+        ['total', rows.length],
+        ['slaMet', measured.filter(slaMet).length],
+        ['slaMissed', measured.filter((r) => !slaMet(r)).length],
+      ];
+    }
     case 'budget_line':
       return [
         ['total', rows.length],
@@ -312,7 +385,22 @@ export function RegisterView(props: RegisterProps) {
               ? [t('field.version')]
               : registerKey === 'contract'
                 ? [t('field.milestoneTotal')]
-                : [];
+                : { scenario: [t('field.caseSummary')], cutover: [t('field.variance')], migration_object: [t('field.latestLoad')], service_level: [t('field.met')], test_case: [t('field.issue_id')] }[
+                    registerKey
+                  ] ?? [];
+  // The browser's own clock, as a wall-clock time. Set after loading so server and browser agree on the first paint.
+  const [now, setNow] = useState<string | null>(null);
+  useEffect(() => {
+    if (registerKey !== 'cutover') return;
+    const tick = () => setNow(localNow());
+    tick();
+    const timer = setInterval(tick, 60_000);
+    return () => clearInterval(timer);
+  }, [registerKey]);
+  const held = useMemo(
+    () => (registerKey === 'cutover' && now ? behindADelay(rows as unknown as Activity[], now) : new Set<string>()),
+    [registerKey, rows, now],
+  );
   /** For a contract: what its payment milestones add up to. */
   const milestoneTotal = (r: RecordRow) =>
     (props.related ?? []).filter((p) => p.contract_id === r.id).reduce((n, p) => n + Number(p.amount), 0);
@@ -340,17 +428,17 @@ export function RegisterView(props: RegisterProps) {
         ]
       : registerKey === 'resource'
         ? [
-            ...cardsFor(registerKey, rows, today),
+            ...cardsFor(registerKey, rows, today, props.related),
             ['fteThisMonth', (thisMonth.filter((a) => kindOf(a.resource_id)?.kind === 'payroll').reduce((n, a) => n + (a.value / 100) * (Number(kindOf(a.resource_id)?.fte_pct ?? 100) / 100), 0)).toFixed(1)],
             ['contractorDays', thisMonth.filter((a) => kindOf(a.resource_id)?.kind === 'contractor').reduce((n, a) => n + a.value, 0)],
           ]
-        : cardsFor(registerKey, rows, today);
+        : cardsFor(registerKey, rows, today, props.related);
   const completable = (r: RecordRow) =>
     ['open', 'in_progress'].includes(String(r.status)) && (can.edit || (can.completeOwn && r.assignee_user_id === props.meId));
 
   return (
     <div className="stack">
-      <div className="grid grid-tiles">
+      <div className="grid grid-tiles" hidden={props.hideTiles}>
         {tiles.map(([key, value]) => (
           <div key={key} className="tile tile-small">
             <h3>{t(`register.${key}`)}</h3>
@@ -431,6 +519,11 @@ export function RegisterView(props: RegisterProps) {
         <Button design="Transparent" onClick={exportExcel}>
           {t('register.exportExcel')}
         </Button>
+        {registerKey === 'cutover' && can.create && rows.length === 0 ? (
+          <Button disabled={pending} onClick={() => run(() => generateRunbookAction(scope))}>
+            {t('register.generateRunbook')}
+          </Button>
+        ) : null}
         {can.create ? (
           <Button design="Emphasized" onClick={() => setOpen('new')}>
             {t(`register.new_${registerKey}`)}
@@ -505,6 +598,27 @@ export function RegisterView(props: RegisterProps) {
                             <StageTag row={r} />
                           </td>
                         ) : null}
+                        {registerKey === 'scenario' ? <td className="nowrap muted">{caseSummary(props.related ?? [], r.id)}</td> : null}
+                        {registerKey === 'test_case' ? (
+                          <td className="nowrap muted">{lookups.issue.find((i) => i.id === r.issue_id)?.name.split(' ')[0] ?? ''}</td>
+                        ) : null}
+                        {registerKey === 'cutover' ? (
+                          <td className="nowrap">
+                            <Variance row={r} now={now} />
+                            {r.is_checkpoint ? <Tag design="Set2" colorScheme="6">{t('register.checkpoint')}</Tag> : null}
+                            {held.has(r.id) ? <Tag design="Critical">{t('register.predecessorDelayed')}</Tag> : null}
+                          </td>
+                        ) : null}
+                        {registerKey === 'migration_object' ? (
+                          <td className="nowrap">
+                            <LatestLoad object={r} loads={props.related ?? []} />
+                          </td>
+                        ) : null}
+                        {registerKey === 'service_level' ? (
+                          <td className="nowrap">
+                            {r.actual_value === null ? '' : <Tag design={slaMet(r) ? 'Positive' : 'Negative'}>{t(slaMet(r) ? 'register.slaMet' : 'register.slaMissed')}</Tag>}
+                          </td>
+                        ) : null}
                         {registerKey === 'contract' ? (
                           <td className="nowrap">
                             {money(milestoneTotal(r))}
@@ -559,6 +673,32 @@ export function RegisterView(props: RegisterProps) {
       ) : null}
       {open ? <RecordDialog key={open === 'new' ? 'new' : open.id} {...props} row={open === 'new' ? null : open} onClose={() => setOpen(null)} /> : null}
     </div>
+  );
+}
+
+/** "12 cases · 8 run · 6 passed · 1 failed" for one scenario. */
+function caseSummary(cases: RecordRow[], scenarioId: string): string {
+  const s = testStats(cases.filter((c) => c.scenario_id === scenarioId));
+  return s.total === 0 ? t('testing.noCases') : t('testing.summary', { total: s.total, run: s.executed, passed: s.passed, failed: s.failed });
+}
+
+/** How late or early a cutover activity is, live for one that is still open. */
+function Variance({ row, now }: { row: RecordRow; now: string | null }) {
+  if (!now) return null;
+  const hours = varianceHours(row as unknown as Activity, now);
+  if (hours === null) return null;
+  if (hours === 0) return <Tag design="Positive">{t('register.onTime')}</Tag>;
+  return <Tag design={hours > 0 ? 'Negative' : 'Positive'}>{t(hours > 0 ? 'register.hoursLate' : 'register.hoursEarly', { n: Math.abs(hours) })}</Tag>;
+}
+
+/** The newest completed load of a migration object, coloured against the object's target. */
+function LatestLoad({ object, loads }: { object: RecordRow; loads: RecordRow[] }) {
+  const latest = latestCycle(loads.filter((l) => l.object_id === object.id) as unknown as Load[]);
+  if (!latest || latest.errorRate === null) return null;
+  return (
+    <Tag design={latest.errorRate <= Number(object.error_target_pct) ? 'Positive' : 'Negative'}>
+      {t(`opt.${latest.cycle}`)}: {latest.errorRate}%
+    </Tag>
   );
 }
 
@@ -708,7 +848,16 @@ function RecordDialog({ scope, registerKey, lookups, can, meId, today, produced,
   });
   const [approver, setApprover] = useState(lookups.user.find((u) => u.id !== meId)?.id ?? meId);
   const [comment, setComment] = useState('');
-  const set = (key: string, value: unknown) => setValues((v) => ({ ...v, [key]: value }));
+  const set = (key: string, value: unknown) =>
+    setValues((v) => {
+      const next = { ...v, [key]: value };
+      // Starting or finishing a cutover activity stamps it with this person's own clock time.
+      if (registerKey === 'cutover' && key === 'status') {
+        if ((value === 'in_progress' || value === 'completed') && !next.actual_start) next.actual_start = localNow();
+        if (value === 'completed' && !next.actual_end) next.actual_end = localNow();
+      }
+      return next;
+    });
   const visible = (f: FieldDef) => !f.showWhen || f.showWhen.in.includes(String(values[f.showWhen.field]));
   const done = () => onClose();
 
@@ -725,6 +874,9 @@ function RecordDialog({ scope, registerKey, lookups, can, meId, today, produced,
     if (f.type === 'text') return <Input readonly={!editable} value={text} onInput={(e) => set(f.key, e.target.value)} />;
     if (f.type === 'longtext') return <TextArea readonly={!editable} rows={3} growing value={text} onInput={(e) => set(f.key, e.target.value)} />;
     if (f.type === 'number' || f.type === 'decimal') return <Input readonly={!editable} type="Number" value={text} onInput={(e) => set(f.key, e.target.value)} />;
+    if (f.type === 'datetime') {
+      return <input className="dt-input" type="datetime-local" readOnly={!editable} value={text.slice(0, 16)} onChange={(e) => set(f.key, e.target.value)} />;
+    }
     if (f.type === 'date') {
       return <DatePicker readonly={!editable} formatPattern="yyyy-MM-dd" value={text} onChange={(e) => set(f.key, e.detail.value)} />;
     }
@@ -816,6 +968,21 @@ function RecordDialog({ scope, registerKey, lookups, can, meId, today, produced,
             <Button disabled={pending} onClick={() => run(() => completeActionsAction(scope, [row.id]), done)}>
               {t('register.complete')}
             </Button>
+          </div>
+        ) : null}
+
+        {registerKey === 'test_case' && row && row.status === 'failed' ? (
+          <div className="row">
+            {row.issue_id ? (
+              <span className="small">{t('register.issueRaised', { issue: lookups.issue.find((i) => i.id === row.issue_id)?.name ?? '' })}</span>
+            ) : can.raiseIssue ? (
+              <ConfirmButton
+                label={t('register.raiseIssue')}
+                confirmLabel={t('register.raiseIssueConfirm')}
+                disabled={pending}
+                onConfirm={() => run(() => testCaseToIssueAction(scope, row.id), done)}
+              />
+            ) : null}
           </div>
         ) : null}
 

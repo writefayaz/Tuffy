@@ -2,6 +2,8 @@ import pg from 'pg';
 
 // Dates come back as 'YYYY-MM-DD' text, not as Date objects, so no time zone can shift them.
 pg.types.setTypeParser(1082, (value) => value);
+// Times without a time zone (cutover and training sessions) come back as 'YYYY-MM-DDTHH:MM'.
+pg.types.setTypeParser(1114, (value) => value.replace(' ', 'T').slice(0, 16));
 
 export type Db = pg.Pool | pg.PoolClient;
 

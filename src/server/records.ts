@@ -47,6 +47,11 @@ const REF_SQL: Record<string, string> = {
   scope: 'SELECT 1 FROM scope_item WHERE id = $1 AND project_id = $2',
   contract: 'SELECT 1 FROM contract WHERE id = $1 AND project_id = $2',
   change: 'SELECT 1 FROM change_request WHERE id = $1 AND project_id = $2',
+  scenario: 'SELECT 1 FROM test_scenario WHERE id = $1 AND project_id = $2',
+  build: 'SELECT 1 FROM build_object WHERE id = $1 AND project_id = $2',
+  activity: 'SELECT 1 FROM cutover_activity WHERE id = $1 AND project_id = $2',
+  migration_object: 'SELECT 1 FROM migration_object WHERE id = $1 AND project_id = $2',
+  course: 'SELECT 1 FROM training_course WHERE id = $1 AND project_id = $2',
 };
 
 /** Says whether a referenced record exists and belongs to this project. */
@@ -95,6 +100,11 @@ async function coerce(field: FieldDef, raw: unknown, refExists: RefCheck): Promi
     case 'date':
       if (!isIsoDate(raw)) throw bad();
       return raw;
+    case 'datetime': {
+      const text = String(raw).slice(0, 16);
+      if (!/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(text) || !isIsoDate(text.slice(0, 10))) throw bad();
+      return text;
+    }
     default: {
       // A reference to another record: it must exist and belong to this project.
       if (!isRef(field.type) || !UUID.test(String(raw))) throw bad();
@@ -165,6 +175,41 @@ const HOOKS: Record<string, (ctx: HookContext) => Promise<void> | void> = {
       if (status) values[`${stage}_status`] = status;
     }
   },
+  test_case({ values, before }) {
+    if (values.status === 'failed' && !values.defect_description) throw new ValidationError('error.defectRequired');
+    if (['passed', 'failed', 'blocked'].includes(String(values.status))) values.execution_date ??= before?.execution_date ?? todayIso();
+  },
+  async cutover({ db, values, before, scope }) {
+    if ((values.planned_end as string) < (values.planned_start as string)) throw new ValidationError('error.endBeforeStart');
+    if (values.actual_start && values.actual_end && (values.actual_end as string) < (values.actual_start as string)) throw new ValidationError('error.endBeforeStart');
+    if (!values.is_checkpoint) values.signoff_by_user_id = null;
+    // A go/no-go checkpoint is a decision, so someone must put their name to it.
+    if (values.is_checkpoint && values.status === 'completed' && !values.signoff_by_user_id) throw new ValidationError('error.signoffRequired');
+    // The screen sends the person's own clock time; this is only the fallback.
+    const now = new Date().toISOString().slice(0, 16);
+    if (values.status === 'in_progress' || values.status === 'completed') values.actual_start ??= now;
+    if (values.status === 'completed') values.actual_end ??= now;
+    if (values.predecessor_id) {
+      if (values.predecessor_id === before?.id) throw new ValidationError('error.dependencySelf');
+      const links = await rows<{ predecessor_id: string; successor_id: string }>(
+        db,
+        'SELECT predecessor_id, id AS successor_id FROM cutover_activity WHERE project_id = $1 AND predecessor_id IS NOT NULL AND id <> $2',
+        [scope.projectId, before?.id ?? '00000000-0000-0000-0000-000000000000'],
+      );
+      if (before && wouldLoop(links, String(values.predecessor_id), before.id)) throw new ValidationError('error.dependencyLoop');
+    }
+  },
+  migration_load({ values }) {
+    const n = (k: string) => Number(values[k] ?? 0);
+    if (n('loaded') + n('rejected') > n('extracted')) throw new ValidationError('error.loadCounts');
+    if (values.status === 'completed') values.actual_date ??= todayIso();
+  },
+  audience({ values }) {
+    if (Number(values.trained) > Number(values.people_to_train)) throw new ValidationError('error.trainedTooMany');
+  },
+  session({ values }) {
+    if (values.capacity !== null && values.attended !== null && Number(values.attended) > Number(values.capacity)) throw new ValidationError('error.attendedTooMany');
+  },
   cost({ values }) {
     // A cost has one home: booked against people, or an invoice for a contract, never both.
     if (values.booked_as !== 'other') values.contract_id = null;
@@ -228,6 +273,10 @@ const AFTER: Record<string, (ctx: HookContext & { id: string }) => Promise<void>
 
 /** The name a record goes by in the audit log. */
 async function labelOf(db: Db, d: RegisterDef, values: Values): Promise<string> {
+  if (d.key === 'migration_load') {
+    const object = await one<{ name: string }>(db, 'SELECT name FROM migration_object WHERE id = $1', [values.object_id]);
+    return `${object?.name ?? ''}: ${values.cycle}`.slice(0, 200);
+  }
   if (d.key !== 'dependency') return String(values[d.title]).slice(0, 200);
   const names = await rows<{ id: string; name: string }>(db, 'SELECT id, name FROM task WHERE id = ANY($1::uuid[])', [
     [values.predecessor_id, values.successor_id],
@@ -257,7 +306,7 @@ export async function listRecords(actor: Actor, scope: Scope, registerKey: strin
   const d = def(registerKey);
   const access = await requireAccess(pool(), actor, scope);
   if (d.perms.view && !access.permissions.has(d.perms.view)) throw new PermissionError(d.perms.view);
-  const order = d.key === 'task' ? 'start_date, sort, created_at' : 'created_at DESC';
+  const order = { task: 'start_date, sort, created_at', cutover: 'sequence, planned_start', session: 'session_start' }[d.key] ?? 'created_at DESC';
   const list = await rows<RecordRow>(pool(), `SELECT * FROM ${d.table} WHERE project_id = $1 ORDER BY ${order}`, [scope.projectId]);
   // Some fields, such as money, are blanked for roles that may not see them.
   if (d.secret && !access.permissions.has(d.secret.permission)) {
@@ -272,7 +321,7 @@ export async function getLookups(actor: Actor, scope: Scope): Promise<Lookups> {
   await requireAccess(db, actor, scope);
   const p = [scope.projectId];
   const named = (sql: string, params: unknown[] = p) => rows<{ id: string; name: string }>(db, sql, params);
-  const [user, phase, workstream, task, meeting, risk, issue, decision, document, scopeItem, contract, change] = await Promise.all([
+  const [user, phase, workstream, task, meeting, risk, issue, decision, document, scopeItem, contract, change, scenario, build, activity, migrationObject, course] = await Promise.all([
     named('SELECT u.id, u.name FROM org_member m JOIN app_user u ON u.id = m.user_id WHERE m.org_id = $1 ORDER BY u.name', [scope.orgId]),
     named('SELECT id, name FROM phase WHERE project_id = $1 ORDER BY sort'),
     named('SELECT id, name FROM project_workstream WHERE project_id = $1 ORDER BY sort'),
@@ -285,8 +334,16 @@ export async function getLookups(actor: Actor, scope: Scope): Promise<Lookups> {
     named(`SELECT id, record_no || ' ' || title AS name FROM scope_item WHERE project_id = $1 ORDER BY created_at DESC`),
     named(`SELECT id, record_no || ' ' || vendor AS name FROM contract WHERE project_id = $1 ORDER BY created_at DESC`),
     named(`SELECT id, record_no || ' ' || title AS name FROM change_request WHERE project_id = $1 ORDER BY created_at DESC`),
+    named(`SELECT id, record_no || ' ' || title AS name FROM test_scenario WHERE project_id = $1 ORDER BY created_at`),
+    named(`SELECT id, record_no || ' ' || title AS name FROM build_object WHERE project_id = $1 ORDER BY created_at`),
+    named(`SELECT id, sequence || '. ' || title AS name FROM cutover_activity WHERE project_id = $1 ORDER BY sequence`),
+    named(`SELECT id, record_no || ' ' || name AS name FROM migration_object WHERE project_id = $1 ORDER BY created_at`),
+    named(`SELECT id, record_no || ' ' || name AS name FROM training_course WHERE project_id = $1 ORDER BY created_at`),
   ]);
-  return { user, phase, workstream, task, meeting, risk, issue, decision, document, scope: scopeItem, contract, change };
+  return {
+    user, phase, workstream, task, meeting, risk, issue, decision, document, scope: scopeItem, contract, change,
+    scenario, build, activity, migration_object: migrationObject, course,
+  };
 }
 
 export async function loadRecord(db: Db, d: RegisterDef, scope: Scope, id: string): Promise<RecordRow> {

@@ -8,6 +8,7 @@ export type FieldType =
   | 'select'
   | 'level' // a 1-to-4 scale stored as a number
   | 'date'
+  | 'datetime' // a wall-clock time, 'YYYY-MM-DDTHH:MM', with no time zone
   | 'number'
   | 'decimal' // a number that may have a fraction, such as money or hours
   | 'bool'
@@ -22,7 +23,12 @@ export type FieldType =
   | 'document'
   | 'scope'
   | 'contract'
-  | 'change';
+  | 'change'
+  | 'scenario'
+  | 'build'
+  | 'activity'
+  | 'migration_object'
+  | 'course';
 
 export interface FieldDef {
   /** Also the database column. */
@@ -79,6 +85,8 @@ export const DOC_TYPES = [
   'migration_strategy', 'data_mapping', 'test_strategy', 'test_plan', 'test_evidence', 'training_material',
   'cutover_plan', 'steering_pack', 'meeting_minutes', 'status_report', 'signoff_certificate', 'support_handover', 'other',
 ] as const;
+
+export const TEST_CYCLES = ['unit', 'sit', 'uat', 'regression', 'performance', 'cutover_dry_run'] as const;
 
 export const BUDGET_CATEGORIES = [
   'software_subscriptions', 'system_integrator_services', 'internal_staff', 'contractors', 'infrastructure_hosting',
@@ -555,6 +563,217 @@ export const REGISTERS: Record<string, RegisterDef> = {
       { key: 'paid_on', type: 'date', inTable: true, showWhen: { field: 'status', in: ['paid'] } },
     ],
   },
+  scenario: {
+    key: 'scenario',
+    table: 'test_scenario',
+    recordType: 'TS',
+    module: 'testing',
+    perms: { create: 'test.create', edit: 'test.create', delete: 'test.delete' },
+    title: 'title',
+    groupBy: 'cycle',
+    fields: [
+      { key: 'title', type: 'text', required: true, inTable: true, wide: true },
+      { key: 'cycle', type: 'select', required: true, inTable: true, options: TEST_CYCLES },
+      { key: 'business_process', type: 'text', inTable: true },
+      { key: 'workstream_id', type: 'workstream' },
+      { key: 'owner_user_id', type: 'user', inTable: true },
+      { key: 'priority', type: 'select', required: true, default: 'medium', options: PRIORITY },
+      { key: 'description', type: 'longtext', wide: true },
+      { key: 'notes', type: 'longtext', wide: true },
+    ],
+  },
+  test_case: {
+    key: 'test_case',
+    table: 'test_case',
+    recordType: 'TC',
+    module: 'testing',
+    perms: {
+      create: 'test.create',
+      edit: 'test.create',
+      delete: 'test.delete',
+      // A tester records the result of the cases assigned to them.
+      editOwn: { permission: 'test.execute', ownerFields: ['tester_user_id'] },
+    },
+    title: 'title',
+    groupBy: 'scenario_id',
+    fields: [
+      { key: 'title', type: 'text', required: true, inTable: true, wide: true },
+      { key: 'scenario_id', type: 'scenario', required: true },
+      { key: 'status', type: 'select', required: true, default: 'not_executed', inTable: true,
+        options: ['not_executed', 'in_progress', 'passed', 'failed', 'blocked', 'deferred'] },
+      { key: 'priority', type: 'select', required: true, default: 'medium', options: PRIORITY, inTable: true },
+      { key: 'tester_user_id', type: 'user', inTable: true },
+      { key: 'build_object_id', type: 'build', inTable: true },
+      { key: 'preconditions', type: 'longtext', wide: true },
+      { key: 'steps', type: 'longtext', required: true, wide: true },
+      { key: 'expected_result', type: 'longtext', required: true, wide: true },
+      { key: 'actual_result', type: 'longtext', wide: true },
+      { key: 'execution_date', type: 'date', inTable: true },
+      { key: 'defect_description', type: 'longtext', wide: true, showWhen: { field: 'status', in: ['failed'] } },
+    ],
+  },
+  cutover: {
+    key: 'cutover',
+    table: 'cutover_activity',
+    recordType: 'CUT',
+    module: 'cutover',
+    perms: { create: 'cutover.edit', edit: 'cutover.edit', delete: 'cutover.delete' },
+    title: 'title',
+    groupBy: 'category',
+    fields: [
+      { key: 'sequence', type: 'number', required: true, min: 1, max: 9999, inTable: true },
+      { key: 'title', type: 'text', required: true, inTable: true, wide: true },
+      { key: 'category', type: 'select', required: true, inTable: false,
+        options: ['pre_cutover', 'technical_cutover', 'data_load', 'validation', 'go_no_go', 'post_go_live'] },
+      { key: 'status', type: 'select', required: true, default: 'not_started', inTable: true,
+        options: ['not_started', 'in_progress', 'completed', 'delayed', 'skipped', 'blocked'] },
+      { key: 'planned_start', type: 'datetime', required: true, inTable: true },
+      { key: 'planned_end', type: 'datetime', required: true, inTable: true },
+      { key: 'actual_start', type: 'datetime' },
+      { key: 'actual_end', type: 'datetime', inTable: true },
+      { key: 'owner_user_id', type: 'user', inTable: true },
+      { key: 'backup_owner_user_id', type: 'user' },
+      { key: 'predecessor_id', type: 'activity' },
+      { key: 'is_checkpoint', type: 'bool' },
+      { key: 'signoff_by_user_id', type: 'user', showWhen: { field: 'is_checkpoint', in: ['true'] } },
+      { key: 'description', type: 'longtext', wide: true },
+    ],
+  },
+  migration_object: {
+    key: 'migration_object',
+    table: 'migration_object',
+    recordType: 'MO',
+    module: 'migration',
+    perms: { create: 'migration.edit', edit: 'migration.edit', delete: 'migration.edit' },
+    title: 'name',
+    groupBy: 'status',
+    fields: [
+      { key: 'name', type: 'text', required: true, inTable: true, wide: true },
+      { key: 'reference', type: 'text' },
+      { key: 'status', type: 'select', required: true, default: 'not_started', inTable: true,
+        options: ['not_started', 'mapping', 'build', 'testing', 'ready', 'loaded', 'blocked'] },
+      { key: 'complexity', type: 'select', required: true, default: 'medium', options: ['low', 'medium', 'high'], inTable: true },
+      { key: 'owner_user_id', type: 'user', inTable: true },
+      { key: 'source_system', type: 'text', inTable: true },
+      { key: 'target_object', type: 'text' },
+      { key: 'record_volume', type: 'number', min: 0, max: 1e12, inTable: true },
+      { key: 'error_target_pct', type: 'decimal', required: true, default: '2', min: 0, max: 100, inTable: true },
+      { key: 'notes', type: 'longtext', wide: true },
+    ],
+  },
+  migration_load: {
+    key: 'migration_load',
+    table: 'migration_load',
+    recordType: 'ML',
+    module: 'migration',
+    perms: { create: 'migration.edit', edit: 'migration.edit', delete: 'migration.edit' },
+    title: 'cycle',
+    groupBy: 'cycle',
+    fields: [
+      { key: 'object_id', type: 'migration_object', required: true, inTable: true },
+      { key: 'cycle', type: 'select', required: true, options: ['mock_1', 'mock_2', 'mock_3', 'dress_rehearsal', 'cutover_load'] },
+      { key: 'status', type: 'select', required: true, default: 'planned', options: ['planned', 'in_progress', 'completed', 'failed'], inTable: true },
+      { key: 'planned_date', type: 'date', inTable: true },
+      { key: 'actual_date', type: 'date', inTable: true },
+      { key: 'extracted', type: 'number', min: 0, max: 1e12, inTable: true },
+      { key: 'loaded', type: 'number', min: 0, max: 1e12, inTable: true },
+      { key: 'rejected', type: 'number', min: 0, max: 1e12, inTable: true },
+      { key: 'notes', type: 'longtext', wide: true },
+    ],
+  },
+  course: {
+    key: 'course',
+    table: 'training_course',
+    recordType: 'TRN',
+    module: 'training',
+    perms: { create: 'training.edit', edit: 'training.edit', delete: 'training.edit' },
+    title: 'name',
+    groupBy: 'status',
+    fields: [
+      { key: 'name', type: 'text', required: true, inTable: true, wide: true },
+      { key: 'reference', type: 'text' },
+      { key: 'audience_text', type: 'text', inTable: true },
+      { key: 'mode', type: 'select', required: true, default: 'classroom', inTable: true,
+        options: ['classroom', 'virtual', 'e_learning', 'blended', 'on_the_job'] },
+      { key: 'duration_hours', type: 'decimal', min: 0, max: 1000, inTable: true },
+      { key: 'status', type: 'select', required: true, default: 'planned', inTable: true,
+        options: ['planned', 'in_design', 'ready', 'in_delivery', 'completed', 'cancelled'] },
+      { key: 'owner_user_id', type: 'user', inTable: true },
+      { key: 'workstream_id', type: 'workstream' },
+      { key: 'notes', type: 'longtext', wide: true },
+    ],
+  },
+  audience: {
+    key: 'audience',
+    table: 'training_audience',
+    recordType: 'AUD',
+    module: 'training',
+    perms: { create: 'training.edit', edit: 'training.edit', delete: 'training.edit' },
+    title: 'name',
+    groupBy: 'course_id',
+    fields: [
+      { key: 'name', type: 'text', required: true, inTable: true, wide: true },
+      { key: 'course_id', type: 'course' },
+      { key: 'people_to_train', type: 'number', required: true, min: 0, max: 1e6, inTable: true },
+      { key: 'trained', type: 'number', required: true, default: '0', min: 0, max: 1e6, inTable: true },
+    ],
+  },
+  session: {
+    key: 'session',
+    table: 'training_session',
+    recordType: 'SES',
+    module: 'training',
+    perms: { create: 'training.edit', edit: 'training.edit', delete: 'training.edit' },
+    title: 'session_start',
+    groupBy: 'course_id',
+    fields: [
+      { key: 'course_id', type: 'course', required: true },
+      { key: 'session_start', type: 'datetime', required: true, inTable: true },
+      { key: 'status', type: 'select', required: true, default: 'scheduled', options: ['scheduled', 'completed', 'cancelled'], inTable: true },
+      { key: 'location', type: 'text', inTable: true },
+      { key: 'is_virtual', type: 'bool' },
+      { key: 'trainer_user_id', type: 'user', inTable: true },
+      { key: 'capacity', type: 'number', min: 0, max: 100000, inTable: true },
+      { key: 'attended', type: 'number', min: 0, max: 100000, inTable: true },
+    ],
+  },
+  wave: {
+    key: 'wave',
+    table: 'rollout_wave',
+    recordType: 'WAVE',
+    module: 'waves',
+    perms: { create: 'project.edit', edit: 'project.edit', delete: 'project.edit' },
+    title: 'name',
+    groupBy: 'status',
+    fields: [
+      { key: 'name', type: 'text', required: true, inTable: true, wide: true },
+      { key: 'status', type: 'select', required: true, default: 'planned', inTable: true,
+        options: ['planned', 'in_progress', 'live', 'completed', 'cancelled'] },
+      { key: 'go_live_date', type: 'date', inTable: true },
+      { key: 'owner_user_id', type: 'user', inTable: true },
+      { key: 'scope_text', type: 'longtext', wide: true },
+      { key: 'notes', type: 'longtext', wide: true },
+    ],
+  },
+  service_level: {
+    key: 'service_level',
+    table: 'service_level',
+    recordType: 'SLA',
+    module: 'service_levels',
+    perms: { create: 'project.edit', edit: 'project.edit', delete: 'project.edit' },
+    title: 'measure',
+    groupBy: 'period',
+    fields: [
+      { key: 'measure', type: 'text', required: true, inTable: true, wide: true },
+      { key: 'period', type: 'text', required: true, inTable: true },
+      { key: 'target_value', type: 'decimal', required: true, min: 0, max: 1e9, inTable: true },
+      { key: 'actual_value', type: 'decimal', min: 0, max: 1e9, inTable: true },
+      { key: 'unit', type: 'text', inTable: true },
+      { key: 'higher_is_better', type: 'bool', default: 'true' },
+      { key: 'owner_user_id', type: 'user' },
+      { key: 'notes', type: 'longtext', wide: true },
+    ],
+  },
 };
 
 /** Which register a project module tab shows. */
@@ -577,9 +796,15 @@ export interface Lookups {
   scope: { id: string; name: string }[];
   contract: { id: string; name: string }[];
   change: { id: string; name: string }[];
+  scenario: { id: string; name: string }[];
+  build: { id: string; name: string }[];
+  activity: { id: string; name: string }[];
+  migration_object: { id: string; name: string }[];
+  course: { id: string; name: string }[];
 }
 
-export const REF_TYPES = ['user', 'workstream', 'phase', 'task', 'meeting', 'risk', 'issue', 'decision', 'document', 'scope', 'contract', 'change'] as const;
+export const REF_TYPES = ['user', 'workstream', 'phase', 'task', 'meeting', 'risk', 'issue', 'decision', 'document', 'scope', 'contract', 'change',
+  'scenario', 'build', 'activity', 'migration_object', 'course'] as const;
 export function isRef(type: FieldType): type is (typeof REF_TYPES)[number] {
   return (REF_TYPES as readonly string[]).includes(type);
 }

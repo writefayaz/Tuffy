@@ -31,3 +31,8 @@ export function formatMoney(amount: string | number | null | undefined, currency
   if (amount === null || amount === undefined || amount === '') return '';
   return new Intl.NumberFormat('en-GB', { style: 'currency', currency, maximumFractionDigits: 0 }).format(Number(amount));
 }
+
+/** A wall-clock time such as '2027-09-04T08:00', shown as "4 Sep 2027, 08:00". */
+export function formatDateTime(value: string | null | undefined): string {
+  return value ? `${formatDate(value.slice(0, 10))}, ${value.slice(11, 16)}` : '';
+}

@@ -4,13 +4,53 @@ import { ForecastPanel } from '@/components/ForecastPanel';
 import { RegisterView } from '@/components/RegisterView';
 import { formatDate, t } from '@/i18n';
 import { daysBetween, todayIso } from '@/lib/dates';
-import { REGISTER_BY_MODULE } from '@/lib/registers';
+import { REGISTER_BY_MODULE, REGISTERS, type RecordRow } from '@/lib/registers';
+import { testStats } from '@/lib/delivery';
 import { getForecast, listAllocations } from '@/server/money';
 import { orNotFound } from '@/server/page';
 import { listRecords } from '@/server/records';
 import { getProject, listTasks } from '@/server/projects';
 import { loadRegister } from '@/server/registerPage';
 import { requireActor } from '@/server/session';
+
+/** Every WRICEF object with its test cases; an object no case covers is flagged. */
+function Coverage({ builds, cases }: { builds: RecordRow[]; cases: RecordRow[] }) {
+  if (builds.length === 0) return null;
+  return (
+    <section className="section">
+      <h2>{t('testing.coverage')}</h2>
+      <div className="reg-wrap">
+        <table className="reg reg-static">
+          <thead>
+            <tr>
+              <th>{t('field.build_object_id')}</th>
+              <th className="num">{t('testing.cases')}</th>
+              <th className="num">{t('opt.passed')}</th>
+              <th className="num">{t('opt.failed')}</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {builds.map((b) => {
+              const s = testStats(cases.filter((c) => c.build_object_id === b.id));
+              return (
+                <tr key={b.id}>
+                  <td className="reg-title">
+                    {b.record_no} {String(b.title)}
+                  </td>
+                  <td className="num">{s.total}</td>
+                  <td className="num">{s.passed}</td>
+                  <td className="num">{s.failed}</td>
+                  <td className={s.total === 0 ? 'negative' : 'muted'}>{s.total === 0 ? t('testing.noCoverage') : ''}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
 
 /**
  * One page for every module tab. Registers share one screen; modules that are not built
@@ -43,19 +83,6 @@ export default async function ModulePage({
         </div>
       );
     }
-    if (module === 'contracts') {
-      const { enabled: paymentsOn, ...payments } = await orNotFound(loadRegister(actor, orgId, projectId, 'payment'));
-      if (!paymentsOn) notFound();
-      return (
-        <div className="stack">
-          <RegisterView {...props} />
-          <section className="section">
-            <h2>{t('contracts.payments')}</h2>
-            <RegisterView {...payments} />
-          </section>
-        </div>
-      );
-    }
     if (module === 'resources') {
       const allocations = await listAllocations(actor, scope);
       return (
@@ -74,7 +101,26 @@ export default async function ModulePage({
         : undefined;
       return <RegisterView {...props} prefill={prefill} />;
     }
-    return <RegisterView {...props} />;
+    // A tab may hold several registers, such as scenarios and their test cases.
+    const more = await Promise.all(
+      Object.values(REGISTERS)
+        .filter((r) => r.module === module && r.key !== registerKey)
+        .map((r) => orNotFound(loadRegister(actor, orgId, projectId, r.key))),
+    );
+    return (
+      <div className="stack">
+        <RegisterView {...props} />
+        {more.map(({ enabled: on, ...extra }) =>
+          on ? (
+            <section key={extra.registerKey} className="section">
+              <h2>{t(`register.heading_${extra.registerKey}`)}</h2>
+              <RegisterView {...extra} hideTiles />
+            </section>
+          ) : null,
+        )}
+        {module === 'testing' ? <Coverage builds={await listRecords(actor, scope, 'build')} cases={more[0]?.rows ?? []} /> : null}
+      </div>
+    );
   }
 
   const view = await orNotFound(getProject(actor, orgId, projectId));

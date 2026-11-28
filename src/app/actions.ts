@@ -190,3 +190,11 @@ export async function importPlanAction(scope: Scope, input: planImport.PlanImpor
 export async function setAllocationAction(scope: Scope, resourceId: string, month: string, value: number) {
   return withActor((actor) => money.setAllocation(actor, scope, resourceId, month, value));
 }
+
+export async function testCaseToIssueAction(scope: Scope, caseId: string) {
+  return withActor((actor) => delivery.testCaseToIssue(actor, scope, caseId));
+}
+
+export async function generateRunbookAction(scope: Scope) {
+  return withActor((actor) => delivery.generateRunbook(actor, scope));
+}

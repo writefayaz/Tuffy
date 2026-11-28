@@ -8,7 +8,7 @@ import { actorFromToken, setViewAs, signIn, signUp } from '@/server/accounts';
 import { closePool, pool, tx } from '@/server/db';
 import { NotFoundError, PermissionError, ValidationError } from '@/server/errors';
 import { addMember, changeMemberRole, createOrg, listAudit, listMembers, removeMember, updateOrg } from '@/server/orgs';
-import { answerApproval, completeActions, convertRiskToIssue, decideGate, myWork, requestApproval, setBaseline, updateCriterion, withdrawApproval } from '@/server/delivery';
+import { answerApproval, completeActions, convertRiskToIssue, decideGate, generateRunbook, testCaseToIssue, myWork, requestApproval, setBaseline, updateCriterion, withdrawApproval } from '@/server/delivery';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -143,9 +143,9 @@ suite('data layer', () => {
     it('seeds workstreams and switches on the modules of a new implementation', async () => {
       expect(await count('SELECT count(*) AS n FROM project_workstream WHERE project_id = $1', [projectId])).toBe(32);
       const view = await getProject(owner, orgId, projectId);
-      expect(view.modules).toHaveLength(29);
+      expect(view.modules).toHaveLength(31);
       // The registers for conversions and upgrades stay off on a new implementation.
-      expect(view.modules.filter((m) => !m.enabled).map((m) => m.key).sort()).toEqual(['conversion_runs', 'custom_code', 'simplification_items']);
+      expect(view.modules.filter((m) => !m.enabled).map((m) => m.key).sort()).toEqual(['conversion_runs', 'custom_code', 'service_levels', 'simplification_items', 'waves']);
     });
 
     it('writes one audit entry for every seeded phase, task, gate and criterion', async () => {
@@ -756,6 +756,115 @@ suite('data layer', () => {
     });
   });
 
+  describe('delivery modules', () => {
+    const scope = () => ({ orgId, projectId });
+    const pm = () => people.project_manager;
+    const find = async (register: string, id: string) => (await listRecords(owner, scope(), register)).find((x) => x.id === id)!;
+
+    it('starts a phased rollout and a support contract from their own templates', async () => {
+      const make = (projectType: string) => createProject(owner, orgId, { name: `Type ${projectType}`, projectType, startDate: '2027-01-01', endDate: '2027-12-31' });
+      const on = async (id: string) => (await getProject(owner, orgId, id)).modules.filter((m) => m.enabled).map((m) => m.key);
+      const counts = async (id: string) => {
+        const tasks = await listTasks(owner, orgId, id);
+        return [tasks.filter((x) => !x.is_milestone).length, tasks.filter((x) => x.is_milestone).length];
+      };
+      const rollout = await make('phased_rollout');
+      expect(await counts(rollout)).toEqual([22, 6]);
+      expect(await on(rollout)).toEqual(expect.arrayContaining(['waves', 'cutover', 'build']));
+      const waveId = await saveRecord(owner, { orgId, projectId: rollout }, 'wave', null, { name: 'Wave 1: UAE', go_live_date: '2027-10-01' });
+      expect((await listRecords(owner, { orgId, projectId: rollout }, 'wave'))[0]).toMatchObject({ id: waveId, status: 'planned' });
+
+      const support = await make('support_and_run');
+      expect(await counts(support)).toEqual([17, 5]);
+      const modules = await on(support);
+      expect(modules).toContain('service_levels');
+      for (const off of ['build', 'cutover', 'migration', 'scope', 'waves']) expect(modules).not.toContain(off);
+      expect((await listGates(owner, orgId, support)).map((g) => g.name).slice(3)).toEqual(['Transition complete', 'Service go-live', 'Service review']);
+      await saveRecord(owner, { orgId, projectId: support }, 'service_level', null, { measure: 'Priority 1 solved in 4 hours', period: '2027-07', target_value: '95', actual_value: '97.5', unit: '%' });
+    });
+
+    let caseId: string;
+
+    it('records test results, and lets a tester update only the cases assigned to them', async () => {
+      const tester = people.consultant;
+      const scenarioId = await saveRecord(people.test_manager, scope(), 'scenario', null, { title: 'Order to cash', cycle: 'sit' });
+      const base = { scenario_id: scenarioId, steps: 'Create a sales order\nDeliver\nBill', expected_result: 'Invoice posted' };
+      caseId = await saveRecord(people.test_manager, scope(), 'test_case', null, { ...base, title: 'Standard order', tester_user_id: tester.userId, priority: 'high' });
+      const other = await saveRecord(people.test_manager, scope(), 'test_case', null, { ...base, title: 'Return order' });
+      expect(await find('test_case', caseId)).toMatchObject({ record_no: expect.stringMatching(/-TC-001$/), status: 'not_executed', execution_date: null });
+      await expect(saveRecord(tester, scope(), 'test_case', null, { ...base, title: 'Mine' })).rejects.toBeInstanceOf(PermissionError);
+      await expect(saveRecord(tester, scope(), 'test_case', other, { ...(await find('test_case', other)), status: 'passed' })).rejects.toBeInstanceOf(PermissionError);
+      const mine = await find('test_case', caseId);
+      await expect(saveRecord(tester, scope(), 'test_case', caseId, { ...mine, status: 'failed' })).rejects.toMatchObject({ key: 'error.defectRequired' });
+      await saveRecord(tester, scope(), 'test_case', caseId, { ...mine, status: 'failed', defect_description: 'Billing fails with a tax error', actual_result: 'No invoice' });
+      expect((await find('test_case', caseId)).execution_date).toBeTruthy();
+      await expect(saveRecord(owner, scope(), 'scenario', null, { title: 'Bad cycle', cycle: 'smoke' })).rejects.toMatchObject({ key: 'error.fieldInvalid' });
+    });
+
+    it('raises a linked issue from a failed test case, once', async () => {
+      await expect(testCaseToIssue(people.viewer, scope(), caseId)).rejects.toBeInstanceOf(PermissionError);
+      const issueId = await testCaseToIssue(people.consultant, scope(), caseId);
+      const issue = (await listRecords(owner, scope(), 'issue')).find((i) => i.id === issueId)!;
+      expect(issue).toMatchObject({ title: 'Test defect: Standard order', severity: 'high', priority: 'high', status: 'open', reported_by_user_id: people.consultant.userId });
+      expect(String(issue.description)).toContain('Billing fails with a tax error');
+      expect((await find('test_case', caseId)).issue_id).toBe(issueId);
+      await expect(testCaseToIssue(owner, scope(), caseId)).rejects.toMatchObject({ key: 'error.issueAlreadyRaised' });
+      const passing = (await listRecords(owner, scope(), 'test_case')).find((c) => c.id !== caseId)!;
+      await expect(testCaseToIssue(owner, scope(), passing.id)).rejects.toMatchObject({ key: 'error.caseNotFailed' });
+    });
+
+    it('generates the default cutover runbook into an empty plan only', async () => {
+      await expect(generateRunbook(people.viewer, scope())).rejects.toBeInstanceOf(PermissionError);
+      expect(await generateRunbook(pm(), scope())).toBe(15);
+      const plan = await listRecords(owner, scope(), 'cutover');
+      expect(plan.map((a) => a.sequence)).toEqual(Array.from({ length: 15 }, (_, i) => i + 1));
+      expect(plan[0]).toMatchObject({ planned_start: '2027-12-17T08:00', planned_end: '2027-12-17T10:00', predecessor_id: null, status: 'not_started' });
+      expect(plan[1].predecessor_id).toBe(plan[0].id);
+      expect(plan.filter((a) => a.is_checkpoint).map((a) => a.sequence)).toEqual([4, 12]);
+      await expect(generateRunbook(pm(), scope())).rejects.toMatchObject({ key: 'error.runbookNotEmpty' });
+    });
+
+    it('runs a cutover rehearsal: times are stamped, a checkpoint needs a sign-off, loops are refused', async () => {
+      const plan = await listRecords(owner, scope(), 'cutover');
+      await saveRecord(pm(), scope(), 'cutover', plan[0].id, { ...plan[0], status: 'in_progress' });
+      expect((await find('cutover', plan[0].id)).actual_start).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+      // The screen sends the person's own clock time; it is kept as sent.
+      await saveRecord(pm(), scope(), 'cutover', plan[0].id, { ...(await find('cutover', plan[0].id)), status: 'completed', actual_end: '2027-12-17T13:00' });
+      expect(await find('cutover', plan[0].id)).toMatchObject({ status: 'completed', actual_end: '2027-12-17T13:00' });
+
+      const checkpoint = plan[3];
+      await expect(saveRecord(pm(), scope(), 'cutover', checkpoint.id, { ...checkpoint, status: 'completed' })).rejects.toMatchObject({ key: 'error.signoffRequired' });
+      await saveRecord(pm(), scope(), 'cutover', checkpoint.id, { ...checkpoint, status: 'completed', signoff_by_user_id: people.executive_sponsor.userId });
+      expect((await find('cutover', checkpoint.id)).actual_end).toBeTruthy();
+
+      await expect(saveRecord(pm(), scope(), 'cutover', plan[1].id, { ...plan[1], predecessor_id: plan[2].id })).rejects.toMatchObject({ key: 'error.dependencyLoop' });
+      await expect(saveRecord(pm(), scope(), 'cutover', plan[1].id, { ...plan[1], predecessor_id: plan[1].id })).rejects.toMatchObject({ key: 'error.dependencySelf' });
+      await expect(saveRecord(pm(), scope(), 'cutover', plan[1].id, { ...plan[1], planned_start: '2027-12-17 25:00' })).rejects.toMatchObject({ key: 'error.fieldInvalid' });
+      await expect(saveRecord(pm(), scope(), 'cutover', plan[1].id, { ...plan[1], planned_end: '2027-12-17T09:00' })).rejects.toMatchObject({ key: 'error.endBeforeStart' });
+      await expect(saveRecord(people.viewer, scope(), 'cutover', plan[1].id, { ...plan[1], status: 'delayed' })).rejects.toBeInstanceOf(PermissionError);
+    });
+
+    it('checks migration load counts and training numbers', async () => {
+      const objectId = await saveRecord(pm(), scope(), 'migration_object', null, { name: 'Customer master', record_volume: '12000' });
+      expect(await find('migration_object', objectId)).toMatchObject({ error_target_pct: '2.00', status: 'not_started' });
+      const load = { object_id: objectId, cycle: 'mock_1', status: 'completed', extracted: '12000', loaded: '11700' };
+      await expect(saveRecord(pm(), scope(), 'migration_load', null, { ...load, rejected: '400' })).rejects.toMatchObject({ key: 'error.loadCounts' });
+      const loadId = await saveRecord(pm(), scope(), 'migration_load', null, { ...load, rejected: '300' });
+      expect((await find('migration_load', loadId)).actual_date).toBeTruthy();
+      const log = await pool().query(`SELECT entity_label FROM audit_log WHERE entity_type = 'migration_load' AND entity_id = $1`, [loadId]);
+      expect(log.rows[0].entity_label).toContain('Customer master: mock_1');
+
+      const courseId = await saveRecord(pm(), scope(), 'course', null, { name: 'Accounts payable for clerks', duration_hours: '3.5' });
+      await expect(saveRecord(pm(), scope(), 'audience', null, { name: 'AP clerks', course_id: courseId, people_to_train: '40', trained: '41' })).rejects.toMatchObject({ key: 'error.trainedTooMany' });
+      await saveRecord(pm(), scope(), 'audience', null, { name: 'AP clerks', course_id: courseId, people_to_train: '40', trained: '10' });
+      const session = { course_id: courseId, session_start: '2027-10-05T09:30', capacity: '12' };
+      await expect(saveRecord(pm(), scope(), 'session', null, { ...session, attended: '13' })).rejects.toMatchObject({ key: 'error.attendedTooMany' });
+      const sessionId = await saveRecord(pm(), scope(), 'session', null, { ...session, attended: '11' });
+      expect((await find('session', sessionId)).session_start).toBe('2027-10-05T09:30');
+      await expect(saveRecord(people.test_manager, scope(), 'course', null, { name: 'No' })).rejects.toBeInstanceOf(PermissionError);
+    });
+  });
+
   describe('money and people', () => {
     const scope = () => ({ orgId, projectId });
     const pm = () => people.project_manager;
@@ -840,7 +949,7 @@ suite('data layer', () => {
     expect(all.length).toBeGreaterThan(100);
     expect(all[0].id > all[1].id || Number(all[0].id) > Number(all[1].id)).toBe(true);
     const phases = await listAudit(owner, orgId, { entityType: 'phase', action: 'seeded' });
-    expect(phases).toHaveLength(24);
+    expect(phases).toHaveLength(36);
     expect(phases.every((r) => r.user_name === 'Olive Owner')).toBe(true);
   });
 });

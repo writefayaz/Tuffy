@@ -22,8 +22,12 @@ export async function loadRegister(actor: Actor, orgId: string, projectId: strin
     ].filter((p) => p.meeting_id);
   }
   // Dependencies are judged against task dates; the Gantt chart draws them as arrows.
-  const needsOther = { dependency: 'task', task: 'dependency', contract: 'payment' }[registerKey] ?? null;
-  const other = needsOther ? await listRecords(actor, scope, needsOther) : [];
+  // Rows of other registers that this one's figures and columns are worked out from.
+  const needs: Record<string, string[]> = {
+    dependency: ['task'], task: ['dependency'], contract: ['payment'], scenario: ['test_case'], test_case: ['test_case'],
+    migration_object: ['migration_load'], course: ['audience', 'session'],
+  };
+  const other = (await Promise.all((needs[registerKey] ?? []).map((key) => listRecords(actor, scope, key)))).flat();
   const versions = registerKey === 'document' ? await listVersions(actor, scope) : undefined;
   return {
     related: JSON.parse(JSON.stringify(other)),
@@ -40,6 +44,7 @@ export async function loadRegister(actor: Actor, orgId: string, projectId: strin
       edit: may(def.perms.edit),
       editOwn: Boolean(def.perms.editOwn && may(def.perms.editOwn.permission)),
       upload: may('document.upload'),
+      raiseIssue: may('issue.create'),
       delete: may(def.perms.delete),
       approve: may(registerKey === 'change' ? 'change.approve' : 'decision.approve'),
       convert: may('risk.edit') && may('issue.create'),

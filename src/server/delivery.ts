@@ -1,4 +1,5 @@
 import { todayIso } from '@/lib/dates';
+import { runbookSteps, scheduleRunbook } from '@/lib/delivery';
 import { REGISTERS } from '@/lib/registers';
 import { gateStatusFromCriteria, GATE_DECIDED, isOverdue, mandatoryMet, riskLevel, riskScore, severityFromImpact } from '@/lib/rules';
 import type { Actor } from './actor';
@@ -56,6 +57,74 @@ export async function convertRiskToIssue(actor: Actor, scope: Scope, riskId: str
       { ...scope, action: 'updated', entityType: 'risk', entityId: riskId, label: `${risk.record_no} ${risk.title}`, details: { convertedTo: recordNo } },
     ]);
     return issue!.id;
+  });
+}
+
+// ---------------------------------------------------------------- failed test to issue
+
+/**
+ * Raises an issue from a failed test case. The issue is titled "Test defect: <case>",
+ * takes its severity from the case's priority, and the two records stay linked.
+ */
+export async function testCaseToIssue(actor: Actor, scope: Scope, caseId: string): Promise<string> {
+  return tx(async (db) => {
+    await requirePermission(db, actor, 'issue.create', scope);
+    const testCase = await loadRecord(db, REGISTERS.test_case, scope, caseId);
+    if (testCase.status !== 'failed') throw new ValidationError('error.caseNotFailed');
+    if (testCase.issue_id) throw new ValidationError('error.issueAlreadyRaised');
+    const org = await one<{ short_code: string }>(db, 'SELECT short_code FROM organisation WHERE id = $1', [scope.orgId]);
+    const recordNo = await nextRecordId(db, org!.short_code, scope.projectId, 'ISS');
+    const title = `Test defect: ${testCase.title}`.slice(0, 300);
+    const description = [
+      `From test case ${testCase.record_no}.`,
+      `Defect: ${testCase.defect_description}`,
+      testCase.expected_result ? `Expected: ${testCase.expected_result}` : null,
+      testCase.actual_result ? `Actual: ${testCase.actual_result}` : null,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const issue = await one<{ id: string }>(
+      db,
+      `INSERT INTO issue (project_id, created_by, record_no, title, description, severity, priority, status, category,
+                          reported_by_user_id, reported_date, assignee_user_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $6, 'open', 'functional', $2, $7, NULL) RETURNING id`,
+      [scope.projectId, actor.userId, recordNo, title, description, testCase.priority, todayIso()],
+    );
+    await db.query('UPDATE test_case SET issue_id = $2, updated_at = now() WHERE id = $1', [caseId, issue!.id]);
+    await audit(db, actor, [
+      { ...scope, action: 'created', entityType: 'issue', entityId: issue!.id, label: `${recordNo} ${title}`.slice(0, 200), details: { fromTestCase: testCase.record_no } },
+      { ...scope, action: 'updated', entityType: 'test_case', entityId: caseId, label: `${testCase.record_no} ${testCase.title}`.slice(0, 200), details: { issueRaised: recordNo } },
+    ]);
+    return issue!.id;
+  });
+}
+
+// ---------------------------------------------------------------- cutover runbook
+
+/**
+ * Fills an empty cutover plan with the default runbook for the project's type: fifteen
+ * activities in a chain, back to back, starting fourteen days before the project ends.
+ */
+export async function generateRunbook(actor: Actor, scope: Scope): Promise<number> {
+  return tx(async (db) => {
+    await requirePermission(db, actor, 'cutover.edit', scope);
+    if (await one(db, 'SELECT 1 FROM cutover_activity WHERE project_id = $1 LIMIT 1', [scope.projectId])) throw new ValidationError('error.runbookNotEmpty');
+    const project = await one<{ end_date: string; variant_key: string }>(db, 'SELECT end_date, variant_key FROM project WHERE id = $1', [scope.projectId]);
+    const org = await one<{ short_code: string }>(db, 'SELECT short_code FROM organisation WHERE id = $1', [scope.orgId]);
+    let previous: string | null = null;
+    const plan = scheduleRunbook(runbookSteps(project!.variant_key), project!.end_date);
+    for (const step of plan) {
+      const recordNo = await nextRecordId(db, org!.short_code, scope.projectId, 'CUT');
+      const row: { id: string } | undefined = await one<{ id: string }>(
+        db,
+        `INSERT INTO cutover_activity (project_id, created_by, record_no, title, category, sequence, planned_start, planned_end, predecessor_id, is_checkpoint)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+        [scope.projectId, actor.userId, recordNo, step.title, step.category, step.sequence, step.planned_start, step.planned_end, previous, step.checkpoint],
+      );
+      await audit(db, actor, { ...scope, action: 'seeded', entityType: 'cutover', entityId: row!.id, label: `${recordNo} ${step.title}`.slice(0, 200) });
+      previous = row!.id;
+    }
+    return plan.length;
   });
 }
 

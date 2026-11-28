@@ -38,6 +38,15 @@ method.
 - A budget forecast: budget, actual, burn rate, forecast at completion and variance,
   by month and by category, with the rows behind each figure. Each cost is counted once.
   Budget health feeds the project's overall health.
+- Testing: scenarios and test cases in six cycles, pass rate, a WRICEF coverage table,
+  and one press to raise a linked issue from a failed case.
+- Cutover: a runbook with planned and actual times, live variance against the clock,
+  delays that carry down the chain, go/no-go checkpoints that need a named sign-off,
+  and a default 15-step runbook generated for the project type.
+- Data migration: objects and their loads per cycle, with error rate against target.
+- Training: courses, audiences and sessions, with readiness.
+- Templates for a phased rollout (with a waves register) and a support contract (with a
+  service-level register), next to new implementation, system conversion and upgrade.
 - Risk-to-issue conversion, bulk completion of actions, and an approval flow for decisions.
 - Quality gates: update criteria, then pass, pass with conditions or fail. Passing moves
   the project to its next phase.
@@ -50,8 +59,7 @@ method.
 - "View as role", so an administrator can check what each role sees.
 - Light and dark mode.
 
-Not built yet: testing, cutover,
-data migration, training, e-signature, reporting and AI agents. Their tabs are
+Not built yet: e-signature, status reports, dashboards, the portfolio view and AI agents. Their tabs are
 visible and marked as not built.
 
 ## Run it

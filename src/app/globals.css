@@ -217,3 +217,7 @@ table.alloc td.reg-title { min-width: 11rem; }
 .alloc-cell:focus { outline: 2px solid var(--sapContent_FocusColor, #0064d9); outline-offset: 1px; }
 .alloc-now { color: var(--sapSelectedColor, #0064d9); font-weight: bold; }
 .alloc-over .alloc-cell, td.alloc-over { border-color: var(--sapNegativeElementColor, #f53232); color: var(--sapNegativeTextColor, #aa0808); font-weight: bold; }
+
+/* Date and time fields (cutover, training sessions) */
+.dt-input { box-sizing: border-box; min-width: 0; height: 2.25rem; padding: 0 0.5rem; font: inherit; color: var(--sapField_TextColor, inherit); background: var(--sapField_Background, #fff); border: 1px solid var(--sapField_BorderColor, #89919a); border-radius: var(--sapField_BorderCornerRadius, 0.25rem); color-scheme: light dark; }
+.dt-input:focus { outline: 2px solid var(--sapContent_FocusColor, #0064d9); outline-offset: 1px; }
