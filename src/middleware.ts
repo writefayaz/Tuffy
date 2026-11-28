@@ -7,7 +7,9 @@ import { clerkSettings } from '@/lib/clerkSettings';
 export default function middleware(request: NextRequest, event: NextFetchEvent) {
   const settings = clerkSettings();
   if (!settings) return NextResponse.next();
-  return clerkMiddleware(settings)(request, event);
+  // Only the publishable key is passed on. Clerk reads CLERK_SECRET_KEY from the environment
+  // itself; handing the secret over here would need a separate encryption key.
+  return clerkMiddleware({ publishableKey: settings.publishableKey })(request, event);
 }
 
 export const config = {

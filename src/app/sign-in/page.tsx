@@ -18,9 +18,9 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
   const query = await searchParams;
   const problem = query.sso;
   const message = problem && SSO_ERRORS.includes(problem) ? t(`error.${problem}`) : null;
-  // With Clerk on, people sign in and register there. The password form stays reachable for
-  // accounts made before Clerk, and for the very first account.
-  if (clerkSettings() && !first && query.password !== '1') {
+  // With Clerk on, people sign in and register there. The password form stays reachable at
+  // /sign-in?password=1, for accounts made before Clerk and as a way in if Clerk is down.
+  if (clerkSettings() && query.password !== '1') {
     // Already signed in with Clerk but not here yet: go and open the session.
     if (!problem && (await auth()).userId) redirect('/api/auth/clerk');
     return <ClerkSignIn problem={message} />;
