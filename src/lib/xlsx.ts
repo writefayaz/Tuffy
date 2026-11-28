@@ -98,7 +98,13 @@ export function readXlsx(bytes: Uint8Array): SheetTable {
       else if (type === 'd') value = raw.slice(0, 10);
       else if (type !== 'str' && raw !== '' && Number.isFinite(Number(raw))) {
         const style = styles[Number(c['@_s'] ?? 0)];
-        if (style === 'date') value = fromDayNumber(Math.floor(Number(raw)) - EXCEL_EPOCH + (date1904 ? 1462 : 0));
+        if (style === 'date') {
+          const serial = Number(raw);
+          value = fromDayNumber(Math.floor(serial) - EXCEL_EPOCH + (date1904 ? 1462 : 0));
+          // A date with a time of day keeps it, as YYYY-MM-DDTHH:MM.
+          const minutes = Math.round((serial - Math.floor(serial)) * 1440);
+          if (minutes > 0 && minutes < 1440) value += `T${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+        }
         else if (style === 'percent') value = String(Math.round(Number(raw) * 1_000_000) / 10_000);
       }
       cells[col] = value.trim();
@@ -113,7 +119,7 @@ export function readXlsx(bytes: Uint8Array): SheetTable {
   return table;
 }
 
-export type Cell = string | number | boolean | null | undefined | { date: string };
+export type Cell = string | number | boolean | null | undefined | { date: string } | { datetime: string };
 
 function esc(text: string): string {
   return text
@@ -143,9 +149,15 @@ export function writeXlsx(sheetName: string, rows: Cell[][]): Uint8Array {
     .map((row, r) => {
       const cells = row.map((cell, c) => {
         const ref = `${columnName(c)}${r + 1}`;
-        const shown = cell && typeof cell === 'object' ? cell.date : String(cell ?? '');
+        const shown = cell && typeof cell === 'object' ? ('date' in cell ? cell.date : cell.datetime) : String(cell ?? '');
         widths[c] = Math.min(60, Math.max(widths[c] ?? 8, shown.split('\n')[0].length + 2));
         if (cell === null || cell === undefined || cell === '') return '';
+        if (typeof cell === 'object' && 'datetime' in cell) {
+          // A date with a time is the day count plus the fraction of the day that has passed.
+          const [day, time = '00:00'] = cell.datetime.split('T');
+          const [h, m] = time.split(':').map(Number);
+          return isIsoDate(day) ? `<c r="${ref}" s="3"><v>${toDayNumber(day) + EXCEL_EPOCH + (h * 60 + m) / 1440}</v></c>` : '';
+        }
         if (typeof cell === 'object') {
           return isIsoDate(cell.date) ? `<c r="${ref}" s="1"><v>${toDayNumber(cell.date) + EXCEL_EPOCH}</v></c>` : '';
         }
@@ -165,7 +177,7 @@ export function writeXlsx(sheetName: string, rows: Cell[][]): Uint8Array {
     'xl/workbook.xml': `${HEAD}<workbook xmlns="${NS}" xmlns:r="${REL}"><bookViews><workbookView/></bookViews><sheets><sheet name="${name}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
     'xl/_rels/workbook.xml.rels': `${HEAD}<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId1" Type="${REL}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${REL}/styles" Target="styles.xml"/></Relationships>`,
     // Cell styles: 0 plain, 1 date, 2 bold.
-    'xl/styles.xml': `${HEAD}<styleSheet xmlns="${NS}"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`,
+    'xl/styles.xml': `${HEAD}<styleSheet xmlns="${NS}"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="22" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`,
     'xl/worksheets/sheet1.xml': `${HEAD}<worksheet xmlns="${NS}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${cols}</cols><sheetData>${body}</sheetData></worksheet>`,
   };
   return zipSync(Object.fromEntries(Object.entries(parts).map(([path, xml]) => [path, strToU8(xml)])));

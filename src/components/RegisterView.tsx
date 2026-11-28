@@ -31,6 +31,7 @@ import {
   withdrawApprovalAction,
 } from '@/app/actions';
 import { Gantt } from '@/components/Gantt';
+import { CutoverImport, TestCaseImport } from '@/components/DeliveryImports';
 import { PlanImport } from '@/components/PlanImport';
 import { ConfirmButton, ErrorStrip, Field, useAction } from '@/components/ui';
 import { formatDate, formatDateTime, t } from '@/i18n';
@@ -328,6 +329,11 @@ export function RegisterView(props: RegisterProps) {
   const [selected, setSelected] = useState<string[]>([]);
   const [open, setOpen] = useState<RecordRow | 'new' | null>(props.prefill && can.create ? 'new' : null);
   const [importing, setImporting] = useState(false);
+  /** Closes an import dialog and says what was imported. */
+  const imported = (message: string) => {
+    setImporting(false);
+    setNotice(message);
+  };
   const [notice, setNotice] = useState<string | null>(null);
   const { run, error, pending } = useAction();
 
@@ -516,6 +522,11 @@ export function RegisterView(props: RegisterProps) {
             {t('register.import')}
           </Button>
         ) : null}
+        {(registerKey === 'test_case' || registerKey === 'cutover') && can.create ? (
+          <Button design="Transparent" onClick={() => setImporting(true)}>
+            {t('register.importSheet')}
+          </Button>
+        ) : null}
         <Button design="Transparent" onClick={exportCsv}>
           {t('register.export')}
         </Button>
@@ -656,7 +667,13 @@ export function RegisterView(props: RegisterProps) {
         </div>
       )}
 
-      {importing ? (
+      {importing && registerKey === 'test_case' ? (
+        <TestCaseImport scope={scope} lookups={lookups} cases={rows} scenarios={props.related ?? []} onClose={() => setImporting(false)} onDone={imported} />
+      ) : null}
+      {importing && registerKey === 'cutover' ? (
+        <CutoverImport scope={scope} lookups={lookups} activities={rows} today={today} onClose={() => setImporting(false)} onDone={imported} />
+      ) : null}
+      {importing && registerKey === 'task' ? (
         <PlanImport
           scope={scope}
           lookups={lookups}

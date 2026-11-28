@@ -19,6 +19,7 @@ import { getForecast, listAllocations, loadForecast, setAllocation } from '@/ser
 import { acceptProposal, listProposals, listRuns, rejectProposal, runHealthAgent, runRaidAgent, runReportAgent, useReportDraft } from '@/server/agents';
 import { setModelForTests } from '@/server/ai';
 import { createSampleProject } from '@/server/sample';
+import { importCutover, importTestCases } from '@/server/sheetImport';
 import { setSenderForTests } from '@/server/mail';
 import { cancelRequest, canonical, declineRequest, fingerprintOf, listSignable, listSignatureRequests, requestSignatures, sendSigningCode, signRequest } from '@/server/signatures';
 import { exportProject, importProject, type ProjectFile } from '@/server/transfer';
@@ -876,6 +877,70 @@ suite('data layer', () => {
     });
   });
 
+  describe('importing test cases and cutover activities', () => {
+    const scope = () => ({ orgId, projectId });
+    const pm = () => people.project_manager;
+    const count = async (table: string) => Number((await pool().query(`SELECT count(*) AS n FROM ${table} WHERE project_id = $1`, [projectId])).rows[0].n);
+    const testRow = (title: string, more: Record<string, unknown> = {}) => ({ cycle: 'uat', scenario: 'Record to report', title, steps: 'Post\nCheck', expected_result: 'Balances agree', priority: 'medium', ...more });
+
+    it('imports test cases, creating the scenarios they name', async () => {
+      const [cases, scenarios] = [await count('test_case'), await count('test_scenario')];
+      const result = await importTestCases(people.test_manager, scope(), {
+        source: 'uat-cases.xlsx',
+        rows: [testRow('Period close'), testRow('Intercompany reconciliation', { priority: 'high', tester_user_id: people.consultant.userId }), testRow('Standard order 2', { cycle: 'sit', scenario: 'order to CASH' })],
+      });
+      // "Record to report" is new; "Order to cash" in SIT already exists and is reused.
+      expect(result).toEqual({ created: 3, scenarios: 1 });
+      expect([await count('test_case'), await count('test_scenario')]).toEqual([cases + 3, scenarios + 1]);
+      const all = await listRecords(owner, scope(), 'test_case');
+      const made = all.find((c) => c.title === 'Intercompany reconciliation')!;
+      expect(made).toMatchObject({ status: 'not_executed', priority: 'high', tester_user_id: people.consultant.userId, record_no: expect.stringMatching(/-TC-\d+$/) });
+      const existing = (await listRecords(owner, scope(), 'scenario')).find((s) => s.title === 'Order to cash')!;
+      expect(all.find((c) => c.title === 'Standard order 2')!.scenario_id).toBe(existing.id);
+      expect(Number((await pool().query(`SELECT count(*) AS n FROM audit_log WHERE details->>'import' = 'uat-cases.xlsx'`)).rows[0].n)).toBe(4);
+    });
+
+    it('saves no test case when one row is refused', async () => {
+      const [cases, scenarios] = [await count('test_case'), await count('test_scenario')];
+      const attempt = (bad: Record<string, unknown>) => importTestCases(owner, scope(), { source: 'bad.csv', rows: [testRow('Good one', { scenario: 'Brand new scenario' }), bad] });
+      await expect(attempt(testRow('Period close'))).rejects.toMatchObject({ key: 'error.importRow', vars: { n: 2 } });
+      await expect(attempt(testRow('No steps', { steps: '' }))).rejects.toMatchObject({ key: 'error.importRow' });
+      await expect(attempt(testRow('Bad cycle', { cycle: 'smoke', scenario: 'Another' }))).rejects.toMatchObject({ key: 'error.importRow' });
+      await expect(attempt(testRow('Foreign object', { build_object_id: '00000000-0000-4000-8000-000000000000' }))).rejects.toMatchObject({ key: 'error.importRow' });
+      await expect(importTestCases(people.viewer, scope(), { source: 'x', rows: [testRow('Sneaky')] })).rejects.toBeInstanceOf(PermissionError);
+      await expect(importTestCases(owner, scope(), { source: 'x', rows: [] })).rejects.toMatchObject({ key: 'error.importEmpty' });
+      // The new scenario of the good row was rolled back with everything else.
+      expect([await count('test_case'), await count('test_scenario')]).toEqual([cases, scenarios]);
+    });
+
+    it('imports cutover activities and links them by sequence number', async () => {
+      const before = await count('cutover_activity');
+      const activity = (sequence: number, more: Record<string, unknown> = {}) => ({
+        sequence, title: `Imported step ${sequence}`, category: 'validation', planned_start: '2027-12-20T08:00', planned_end: '2027-12-20T10:00', ...more,
+      });
+      const result = await importCutover(pm(), scope(), {
+        source: 'runbook.xlsx',
+        // 102 follows 101 (in the file, listed later); 101 follows 15 (already in the runbook).
+        rows: [activity(102, { predecessor_sequence: 101, is_checkpoint: true }), activity(101, { predecessor_sequence: 15, owner_user_id: pm().userId })],
+      });
+      expect(result).toEqual({ created: 2 });
+      expect(await count('cutover_activity')).toBe(before + 2);
+      const plan = await listRecords(owner, scope(), 'cutover');
+      const at = (n: number) => plan.find((a) => a.sequence === n)!;
+      expect(at(101)).toMatchObject({ predecessor_id: at(15).id, owner_user_id: pm().userId, status: 'not_started', record_no: expect.stringMatching(/-CUT-\d+$/) });
+      expect(at(102)).toMatchObject({ predecessor_id: at(101).id, is_checkpoint: true, planned_start: '2027-12-20T08:00' });
+
+      const attempt = (...rows: Record<string, unknown>[]) => importCutover(pm(), scope(), { source: 'bad.csv', rows });
+      await expect(attempt(activity(201), activity(202, { predecessor_sequence: 999 }))).rejects.toMatchObject({ key: 'error.importRow', vars: { n: 2 } });
+      await expect(attempt(activity(201, { predecessor_sequence: 202 }), activity(202, { predecessor_sequence: 201 }))).rejects.toMatchObject({ key: 'error.importRow' });
+      await expect(attempt(activity(201), activity(201))).rejects.toMatchObject({ key: 'error.importRow' });
+      await expect(attempt(activity(201, { planned_end: '2027-12-20T07:00' }))).rejects.toMatchObject({ key: 'error.importRow' });
+      await expect(attempt(activity(201, { category: 'party' }))).rejects.toMatchObject({ key: 'error.importRow' });
+      await expect(importCutover(people.viewer, scope(), { source: 'x', rows: [activity(201)] })).rejects.toBeInstanceOf(PermissionError);
+      expect(await count('cutover_activity')).toBe(before + 2);
+    });
+  });
+
   describe('money and people', () => {
     const scope = () => ({ orgId, projectId });
     const pm = () => people.project_manager;
@@ -1510,7 +1575,8 @@ suite('data layer', () => {
       const signable = await listSignable(pm(), scope());
       expect(signable.gate).toHaveLength(6);
       expect(signable.status_report.length).toBeGreaterThan(0);
-      expect(signable.cutover).toHaveLength(2);
+      // Two checkpoints from the default runbook, and one added by the cutover import.
+      expect(signable.cutover).toHaveLength(3);
 
       for (const key of ['SMTP_HOST', 'MAIL_FROM', 'APP_URL']) delete process.env[key];
       setSenderForTests(null);

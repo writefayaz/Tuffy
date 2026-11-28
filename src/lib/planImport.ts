@@ -16,7 +16,7 @@ export type Mapping = Record<ImportField, number | null>;
 export const MAX_IMPORT_ROWS = 2000;
 
 /** Lower case, letters and digits only: "% Complete" and "complete" compare equal. */
-const norm = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+export const norm = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 // Column headings we recognise, most specific first. Includes the names MS Project uses.
 const HEADINGS: Record<ImportField, string[]> = {

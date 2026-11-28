@@ -24,7 +24,7 @@ export async function loadRegister(actor: Actor, orgId: string, projectId: strin
   // Dependencies are judged against task dates; the Gantt chart draws them as arrows.
   // Rows of other registers that this one's figures and columns are worked out from.
   const needs: Record<string, string[]> = {
-    dependency: ['task'], task: ['dependency'], contract: ['payment'], scenario: ['test_case'], test_case: ['test_case'],
+    dependency: ['task'], task: ['dependency'], contract: ['payment'], scenario: ['test_case'], test_case: ['scenario'],
     migration_object: ['migration_load'], course: ['audience', 'session'],
   };
   const other = (await Promise.all((needs[registerKey] ?? []).map((key) => listRecords(actor, scope, key)))).flat();

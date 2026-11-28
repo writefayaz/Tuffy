@@ -65,7 +65,8 @@ describe('reading Excel', () => {
     expect(sheet.headers).toEqual(['Task', 'Finish', '', '% Complete']);
     expect(sheet.rows).toEqual([
       ['Blueprint', '2027-02-01', '', '50'],
-      ['Copy', '2027-02-01', '', '7'],
+      // 46419.75 is 1 February at 18:00: a time of day is kept.
+      ['Copy', '2027-02-01T18:00', '', '7'],
     ]);
     expect(sheet.lines).toEqual([3, 4]);
   });

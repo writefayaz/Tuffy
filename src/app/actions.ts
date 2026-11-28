@@ -15,6 +15,7 @@ import * as planImport from '@/server/planImport';
 import * as portfolio from '@/server/portfolio';
 import * as reports from '@/server/reports';
 import * as sample from '@/server/sample';
+import * as sheetImport from '@/server/sheetImport';
 import * as signatures from '@/server/signatures';
 import * as projects from '@/server/projects';
 import * as records from '@/server/records';
@@ -200,6 +201,14 @@ export async function decideGateAction(
 
 export async function setBaselineAction(scope: Scope) {
   return withActor((actor) => delivery.setBaseline(actor, scope));
+}
+
+export async function importTestCasesAction(scope: Scope, input: { rows: Record<string, unknown>[]; source: string }) {
+  return withActor((actor) => sheetImport.importTestCases(actor, scope, input));
+}
+
+export async function importCutoverAction(scope: Scope, input: { rows: Record<string, unknown>[]; source: string }) {
+  return withActor((actor) => sheetImport.importCutover(actor, scope, input));
 }
 
 export async function importPlanAction(scope: Scope, input: planImport.PlanImportInput) {

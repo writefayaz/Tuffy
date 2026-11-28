@@ -5,11 +5,13 @@ something, open an issue.
 
 ## Next
 
-- Excel import for test cases and cutover activities.
+- An administrator screen for editing the templates that new projects start from.
+- Uploaded document files in the project export.
+- Scope and Test Triage agents.
+- Charts for testing and data migration.
 
 ## Later
 
-- Scope and Test Triage agents.
 - More dashboard widgets (timeline, calendar), dashboard filters and present mode.
 - Waves on tasks, gates and cutover activities for phased rollouts.
 - Templates for Selective data transition and Add a module.

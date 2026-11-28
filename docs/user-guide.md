@@ -64,11 +64,16 @@ projects: overdue items, items due this week, approvals, and your risks and issu
 - **A failed case** needs a description of what went wrong. **Raise an issue** creates a
   linked issue with the same priority.
 - The coverage table shows which WRICEF objects no test case covers.
+- **Import from Excel** on the test cases list reads an Excel or CSV file, one case per
+  row. Download the template there for the columns. A scenario named in the file is
+  created if it does not exist; rows with problems are listed and left out.
 
 ## Cutover manager
 
-- **Cutover.** Generate the default runbook into an empty plan, or add activities by
-  hand. Each has a planned start and end.
+- **Cutover.** Generate the default runbook into an empty plan, add activities by hand,
+  or use **Import from Excel**. Each activity has a planned start and end; in a file you
+  can give a duration in hours instead of an end, and name a predecessor by its sequence
+  number.
 - **During a rehearsal or the cutover itself,** set an activity to In progress, then
   Completed; the times are stamped from your own clock. The table shows how late or early
   each activity is, and marks everything behind a late one.

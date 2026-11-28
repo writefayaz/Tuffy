@@ -374,6 +374,34 @@ export async function loadRecord(db: Db, d: RegisterDef, scope: Scope, id: strin
 
 // ---------------------------------------------------------------- write
 
+/**
+ * Writes a new record whose values have already been checked: gives it its record number,
+ * saves it and writes the audit entry. Callers check the permission first.
+ */
+export async function insertRecord(
+  db: PoolClient,
+  actor: Actor,
+  scope: Scope,
+  d: RegisterDef,
+  values: Values,
+  details?: Record<string, unknown>,
+): Promise<{ id: string; label: string }> {
+  const keys = Object.keys(values);
+  const org = await one<{ short_code: string }>(db, 'SELECT short_code FROM organisation WHERE id = $1', [scope.orgId]);
+  const recordNo = d.recordType ? await nextRecordId(db, org!.short_code, scope.projectId, d.recordType) : null;
+  const cols = ['project_id', 'created_by', ...(d.recordType ? ['record_no'] : []), ...keys];
+  const params = [scope.projectId, actor.userId, ...(d.recordType ? [recordNo] : []), ...keys.map((k) => values[k])];
+  const row = await one<{ id: string }>(
+    db,
+    `INSERT INTO ${d.table} (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING id`,
+    params,
+  );
+  const name = await labelOf(db, d, values);
+  const label = recordNo ? `${recordNo} ${name}` : name;
+  await audit(db, actor, { ...scope, action: 'created', entityType: d.key, entityId: row!.id, label, details });
+  return { id: row!.id, label };
+}
+
 /** Creates the record when `id` is null, otherwise updates it. Returns the record's id. */
 export async function saveRecord(actor: Actor, scope: Scope, registerKey: string, id: string | null, input: Values): Promise<string> {
   const d = def(registerKey);
@@ -396,25 +424,10 @@ export async function saveRecord(actor: Actor, scope: Scope, registerKey: string
     const keys = Object.keys(values);
     const label = await labelOf(db, d, values);
     if (!before) {
-      const org = await one<{ short_code: string }>(db, 'SELECT short_code FROM organisation WHERE id = $1', [scope.orgId]);
-      const recordNo = d.recordType ? await nextRecordId(db, org!.short_code, scope.projectId, d.recordType) : null;
-      const cols = ['project_id', 'created_by', ...(d.recordType ? ['record_no'] : []), ...keys];
-      const params = [scope.projectId, actor.userId, ...(d.recordType ? [recordNo] : []), ...keys.map((k) => values[k])];
-      const row = await one<{ id: string }>(
-        db,
-        `INSERT INTO ${d.table} (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING id`,
-        params,
-      );
-      await audit(db, actor, {
-        ...scope,
-        action: 'created',
-        entityType: d.key,
-        entityId: row!.id,
-        label: recordNo ? `${recordNo} ${label}` : label,
-      });
-      await AFTER[d.key]?.({ db, actor, scope, access, before, values, id: row!.id });
-      await notifyAssignee(db, actor, scope, d, null, values, recordNo ? `${recordNo} ${label}` : label);
-      return row!.id;
+      const made = await insertRecord(db, actor, scope, d, values);
+      await AFTER[d.key]?.({ db, actor, scope, access, before, values, id: made.id });
+      await notifyAssignee(db, actor, scope, d, null, values, made.label);
+      return made.id;
     }
 
     // The database returns decimals as text ("1500.00"), so numbers are compared as numbers.

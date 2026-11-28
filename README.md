@@ -39,7 +39,8 @@ method.
   by month and by category, with the rows behind each figure. Each cost is counted once.
   Budget health feeds the project's overall health.
 - Testing: scenarios and test cases in six cycles, pass rate, a WRICEF coverage table,
-  and one press to raise a linked issue from a failed case.
+  and one press to raise a linked issue from a failed case. Test cases and cutover
+  activities can be imported from Excel or CSV.
 - Cutover: a runbook with planned and actual times, live variance against the clock,
   delays that carry down the chain, go/no-go checkpoints that need a named sign-off,
   and a default 15-step runbook generated for the project type.
