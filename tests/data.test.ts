@@ -8,7 +8,7 @@ import { actorFromToken, setViewAs, signIn, signUp } from '@/server/accounts';
 import { closePool, pool, tx } from '@/server/db';
 import { NotFoundError, PermissionError, ValidationError } from '@/server/errors';
 import { addMember, changeMemberRole, createOrg, listAudit, listMembers, removeMember, updateOrg } from '@/server/orgs';
-import { answerApproval, completeActions, convertRiskToIssue, decideGate, generateRunbook, testCaseToIssue, myWork, requestApproval, setBaseline, updateCriterion, withdrawApproval } from '@/server/delivery';
+import { answerApproval, completeActions, convertRiskToIssue, decideGate, deleteCriterion, moveCriterion, saveCriterion, generateRunbook, testCaseToIssue, myWork, requestApproval, setBaseline, updateCriterion, withdrawApproval } from '@/server/delivery';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -948,6 +948,73 @@ suite('data layer', () => {
       const view = await getProject(owner, orgId, projectId);
       expect([view.budgetHealth, view.health]).toEqual(['red', 'red']);
       expect((await listProjects(owner, orgId)).find((p) => p.id === projectId)!.health).toBe('red');
+    });
+  });
+
+  describe('editing gate criteria', () => {
+    const scope = () => ({ orgId, projectId });
+    const pm = () => people.project_manager;
+    const gateAt = async (i: number) => (await listGates(owner, orgId, projectId))[i];
+    const texts = async (i: number) => (await gateAt(i)).criteria.map((c) => c.text);
+
+    it('adds, rewords, reorders and removes criteria on a gate that has not passed', async () => {
+      const gate = (await listGates(owner, orgId, projectId)).find((g) => !['passed', 'conditionally_passed'].includes(g.status))!;
+      const index = (await listGates(owner, orgId, projectId)).findIndex((g) => g.id === gate.id);
+      const before = gate.criteria.length;
+      const draft = { text: '  Interface monitoring is handed to operations  ', category: 'process', mandatory: false };
+      await expect(saveCriterion(people.test_manager, scope(), gate.id, null, draft)).rejects.toBeInstanceOf(PermissionError);
+      await expect(saveCriterion(pm(), scope(), gate.id, null, { ...draft, text: '  ' })).rejects.toMatchObject({ key: 'error.fieldRequired' });
+      await expect(saveCriterion(pm(), scope(), gate.id, null, { ...draft, category: 'whatever' })).rejects.toMatchObject({ key: 'error.valueInvalid' });
+      const id = await saveCriterion(pm(), scope(), gate.id, null, draft);
+      let now = await gateAt(index);
+      expect(now.criteria).toHaveLength(before + 1);
+      expect(now.criteria.at(-1)).toMatchObject({ id, text: 'Interface monitoring is handed to operations', category: 'process', mandatory: false, status: 'not_started' });
+
+      // Rewording keeps the status that was already recorded.
+      await updateCriterion(owner, scope(), id, { status: 'met' });
+      await saveCriterion(pm(), scope(), gate.id, id, { text: 'Interface monitoring is with operations', category: 'technical', mandatory: true });
+      now = await gateAt(index);
+      expect(now.criteria.at(-1)).toMatchObject({ text: 'Interface monitoring is with operations', category: 'technical', mandatory: true, status: 'met' });
+      const log = await pool().query(`SELECT details FROM audit_log WHERE entity_type = 'gate_criterion' AND entity_id = $1 AND action = 'updated' AND details ? 'changed'`, [id]);
+      expect(log.rows[0].details.changed).toEqual(['text', 'category', 'mandatory']);
+
+      await moveCriterion(pm(), scope(), id, 'up');
+      expect((await texts(index)).at(-2)).toBe('Interface monitoring is with operations');
+      await moveCriterion(pm(), scope(), id, 'down');
+      await moveCriterion(pm(), scope(), id, 'down'); // already last: nothing happens
+      expect((await texts(index)).at(-1)).toBe('Interface monitoring is with operations');
+      await expect(moveCriterion(people.viewer, scope(), id, 'up')).rejects.toBeInstanceOf(PermissionError);
+
+      await expect(deleteCriterion(people.test_manager, scope(), id)).rejects.toBeInstanceOf(PermissionError);
+      await deleteCriterion(pm(), scope(), id);
+      expect((await gateAt(index)).criteria).toHaveLength(before);
+      // A criterion of another project cannot be reached through this one.
+      const foreign = await pool().query('SELECT c.id FROM gate_criterion c JOIN quality_gate g ON g.id = c.gate_id WHERE g.project_id <> $1 LIMIT 1', [projectId]);
+      await expect(deleteCriterion(owner, scope(), foreign.rows[0].id)).rejects.toBeInstanceOf(NotFoundError);
+    });
+
+    it('lets the gate status follow the list: a new criterion reopens a gate that was ready', async () => {
+      const gates = await listGates(owner, orgId, projectId);
+      const gate = gates.find((g) => !['passed', 'conditionally_passed', 'failed'].includes(g.status))!;
+      // A gate is ready for review only when every criterion is met or waived.
+      for (const c of gate.criteria) await updateCriterion(owner, scope(), c.id, { status: 'met' });
+      const find = async () => (await listGates(owner, orgId, projectId)).find((g) => g.id === gate.id)!;
+      expect((await find()).status).toBe('ready_for_review');
+      const id = await saveCriterion(pm(), scope(), gate.id, null, { text: 'Fallback plan is tested', category: 'condition', mandatory: true });
+      expect((await find()).status).toBe('in_progress');
+      await deleteCriterion(pm(), scope(), id);
+      expect((await find()).status).toBe('ready_for_review');
+    });
+
+    it('locks the criteria of a gate that has passed', async () => {
+      const passed = (await listGates(owner, orgId, projectId)).find((g) => g.status === 'passed' || g.status === 'conditionally_passed')!;
+      const c = passed.criteria[0];
+      const locked = { key: 'error.gatePassed' };
+      await expect(saveCriterion(owner, scope(), passed.id, null, { text: 'Late addition', category: 'process', mandatory: false })).rejects.toMatchObject(locked);
+      await expect(saveCriterion(owner, scope(), passed.id, c.id, { text: 'Reworded', category: c.category, mandatory: c.mandatory })).rejects.toMatchObject(locked);
+      await expect(deleteCriterion(owner, scope(), c.id)).rejects.toMatchObject(locked);
+      await expect(moveCriterion(owner, scope(), c.id, 'down')).rejects.toMatchObject(locked);
+      await expect(updateCriterion(owner, scope(), c.id, { status: 'not_met' })).rejects.toMatchObject(locked);
     });
   });
 

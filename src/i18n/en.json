@@ -276,7 +276,13 @@
     "decided": "Decided on {date}",
     "conditionsText": "Conditions (due {date}): {text}",
     "passHint": "Every mandatory criterion must be met or waived before the gate can pass.",
-    "mandatoryOpen": "{n} mandatory criteria still open"
+    "mandatoryOpen": "{n} mandatory criteria still open",
+    "addCriterion": "Add a criterion",
+    "editCriterion": "Edit criterion",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "editHint": "This list belongs to this project. You can add, reword, reorder and remove criteria until the gate has passed.",
+    "mandatoryHint": "Mandatory: the gate cannot pass while this is open"
   },
   "criterionCategory": {
     "deliverable": "Deliverable",
@@ -512,7 +518,8 @@
     "ssoEmailUnverified": "The identity provider has not confirmed your email address, so your account could not be matched. Ask an administrator.",
     "ssoNoAccount": "You have no account here yet. Ask an administrator of your organisation to add you, then sign in again.",
     "mailNotConfigured": "This installation has no mail server set up.",
-    "mailFailed": "The test email could not be sent. The server log has the reason."
+    "mailFailed": "The test email could not be sent. The server log has the reason.",
+    "gatePassed": "This gate has passed. Its criteria are a record of that decision and can no longer be changed."
   },
   "field": {
     "record_no": "No.",
@@ -696,7 +703,8 @@
     "caseSummary": "Cases",
     "variance": "Variance",
     "latestLoad": "Latest load",
-    "met": "Result"
+    "met": "Result",
+    "text": "Criterion"
   },
   "opt": {
     "low": "Low",

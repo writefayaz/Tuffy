@@ -173,6 +173,18 @@ export async function answerApprovalAction(
   return withActor((actor) => delivery.answerApproval(actor, scope, register, id, answer, comment));
 }
 
+export async function saveCriterionAction(scope: Scope, gateId: string, criterionId: string | null, input: delivery.CriterionInput) {
+  return withActor((actor) => delivery.saveCriterion(actor, scope, gateId, criterionId, input));
+}
+
+export async function deleteCriterionAction(scope: Scope, criterionId: string) {
+  return withActor((actor) => delivery.deleteCriterion(actor, scope, criterionId));
+}
+
+export async function moveCriterionAction(scope: Scope, criterionId: string, direction: 'up' | 'down') {
+  return withActor((actor) => delivery.moveCriterion(actor, scope, criterionId, direction));
+}
+
 export async function updateCriterionAction(scope: Scope, criterionId: string, status: string) {
   return withActor((actor) => delivery.updateCriterion(actor, scope, criterionId, { status }));
 }

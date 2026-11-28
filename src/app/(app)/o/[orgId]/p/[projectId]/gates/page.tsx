@@ -15,6 +15,7 @@ export default async function GatesPage({ params }: { params: Promise<{ orgId: s
       scope={{ orgId, projectId }}
       canCriteria={view.access.permissions.has('gate.edit_criteria')}
       canDecide={view.access.permissions.has('gate.decide')}
+      canEdit={view.access.permissions.has('gate.edit')}
       gates={gates.map((g) => ({ ...g, planned: formatDate(g.planned_date), decided: formatDate(g.decision_date), due: formatDate(g.conditions_due) }))}
     />
   );

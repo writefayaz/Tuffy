@@ -29,6 +29,9 @@ projects: overdue items, items due this week, approvals, and your risks and issu
   The Gantt chart is read-only. Set a baseline to see how far each task has slipped.
 - **Weekly RAID review.** Work through Risks (the heat map filters the table), Issues,
   Actions (tick several and complete them together) and Decisions.
+- **Gate criteria.** Each gate starts with criteria from the project type's template.
+  They are a starting point: add, reword, reorder or remove them to fit your programme,
+  until the gate has passed. After that the list is locked as a record of the decision.
 - **Gates.** Mark criteria as met, then pass the gate. A gate cannot pass while a
   mandatory criterion is open, unless it passes with conditions. Passing moves the
   project to its next phase.

@@ -63,7 +63,8 @@ method.
 - Email through any SMTP server: a message when something is assigned to you or needs
   your approval, and a daily summary of what is waiting. Each person can switch it off.
 - Risk-to-issue conversion, bulk completion of actions, and an approval flow for decisions.
-- Quality gates: update criteria, then pass, pass with conditions or fail. Passing moves
+- Quality gates: tailor each gate's criteria, mark them met, then pass, pass with
+  conditions or fail. Passing moves
   the project to its next phase.
 - Meetings and lessons learned.
 - "My work": what is overdue, due this week, waiting for your approval, and yours to manage.

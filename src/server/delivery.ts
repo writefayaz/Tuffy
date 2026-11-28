@@ -273,6 +273,104 @@ async function loadGate(db: Parameters<typeof one>[0], scope: Scope, gateId: str
   return { gate, criteria };
 }
 
+const CRITERION_CATEGORIES = ['deliverable', 'approval', 'condition', 'technical', 'process'];
+
+/** A gate that has passed is a record of that decision; its criteria can no longer change. */
+async function requireOpenGate(db: Parameters<typeof one>[0], scope: Scope, gateId: string) {
+  const { gate, criteria } = await loadGate(db, scope, gateId);
+  if (gate.status === 'passed' || gate.status === 'conditionally_passed') throw new ValidationError('error.gatePassed');
+  return { gate, criteria };
+}
+
+/** Lets the gate's status follow its criteria after they changed. */
+async function refreshGateStatus(db: Parameters<typeof one>[0], scope: Scope, gateId: string): Promise<string> {
+  const { gate, criteria } = await loadGate(db, scope, gateId);
+  const next = gateStatusFromCriteria(criteria, gate.status);
+  if (next !== gate.status) await db.query('UPDATE quality_gate SET status = $2 WHERE id = $1', [gate.id, next]);
+  return next;
+}
+
+export interface CriterionInput {
+  text: string;
+  category: string;
+  mandatory: boolean;
+}
+
+/** Adds a criterion to a gate (when `criterionId` is null) or rewords one. Its status is kept. */
+export async function saveCriterion(actor: Actor, scope: Scope, gateId: string, criterionId: string | null, input: CriterionInput): Promise<string> {
+  const text = String(input.text ?? '').trim();
+  if (!text) throw new ValidationError('error.fieldRequired', { field: 'text' });
+  if (text.length > 500) throw new ValidationError('error.fieldInvalid', { field: 'text' });
+  if (!CRITERION_CATEGORIES.includes(input.category)) throw new ValidationError('error.valueInvalid');
+  const mandatory = Boolean(input.mandatory);
+  return tx(async (db) => {
+    await requirePermission(db, actor, 'gate.edit', scope);
+    const { gate } = await requireOpenGate(db, scope, gateId);
+    let id = criterionId;
+    if (id) {
+      const before = await one<{ text: string; category: string; mandatory: boolean }>(
+        db,
+        'SELECT text, category, mandatory FROM gate_criterion WHERE id = $1 AND gate_id = $2',
+        [/^[0-9a-f-]{36}$/i.test(id) ? id : null, gate.id],
+      );
+      if (!before) throw new NotFoundError();
+      await db.query('UPDATE gate_criterion SET text = $2, category = $3, mandatory = $4 WHERE id = $1', [id, text, input.category, mandatory]);
+      const changed = (['text', 'category', 'mandatory'] as const).filter((k) => before[k] !== { text, category: input.category, mandatory }[k]);
+      await audit(db, actor, { ...scope, action: 'updated', entityType: 'gate_criterion', entityId: id, label: text.slice(0, 200), details: { gate: gate.code, changed } });
+    } else {
+      const row = await one<{ id: string }>(
+        db,
+        `INSERT INTO gate_criterion (gate_id, sort, text, category, mandatory)
+         VALUES ($1, (SELECT coalesce(max(sort), 0) + 1 FROM gate_criterion WHERE gate_id = $1), $2, $3, $4) RETURNING id`,
+        [gate.id, text, input.category, mandatory],
+      );
+      id = row!.id;
+      await audit(db, actor, { ...scope, action: 'created', entityType: 'gate_criterion', entityId: id, label: text.slice(0, 200), details: { gate: gate.code } });
+    }
+    await refreshGateStatus(db, scope, gate.id);
+    return id;
+  });
+}
+
+async function loadCriterion(db: Parameters<typeof one>[0], scope: Scope, criterionId: string) {
+  const row = /^[0-9a-f-]{36}$/i.test(criterionId)
+    ? await one<{ id: string; gate_id: string; text: string; sort: number }>(
+        db,
+        `SELECT c.id, c.gate_id, c.text, c.sort FROM gate_criterion c JOIN quality_gate g ON g.id = c.gate_id WHERE c.id = $1 AND g.project_id = $2`,
+        [criterionId, scope.projectId],
+      )
+    : undefined;
+  if (!row) throw new NotFoundError();
+  return row;
+}
+
+export async function deleteCriterion(actor: Actor, scope: Scope, criterionId: string): Promise<void> {
+  await tx(async (db) => {
+    await requirePermission(db, actor, 'gate.edit', scope);
+    const row = await loadCriterion(db, scope, criterionId);
+    const { gate } = await requireOpenGate(db, scope, row.gate_id);
+    await db.query('DELETE FROM gate_criterion WHERE id = $1', [row.id]);
+    await refreshGateStatus(db, scope, gate.id);
+    await audit(db, actor, { ...scope, action: 'deleted', entityType: 'gate_criterion', entityId: row.id, label: row.text.slice(0, 200), details: { gate: gate.code } });
+  });
+}
+
+/** Moves a criterion one place up or down its gate's list. */
+export async function moveCriterion(actor: Actor, scope: Scope, criterionId: string, direction: 'up' | 'down'): Promise<void> {
+  await tx(async (db) => {
+    await requirePermission(db, actor, 'gate.edit', scope);
+    const row = await loadCriterion(db, scope, criterionId);
+    await requireOpenGate(db, scope, row.gate_id);
+    const list = await rows<{ id: string }>(db, 'SELECT id FROM gate_criterion WHERE gate_id = $1 ORDER BY sort, id', [row.gate_id]);
+    const at = list.findIndex((c) => c.id === row.id);
+    const to = direction === 'up' ? at - 1 : at + 1;
+    if (to < 0 || to >= list.length) return;
+    [list[at], list[to]] = [list[to], list[at]];
+    // Renumber the whole list, so gaps or equal numbers from older data are repaired too.
+    for (const [i, c] of list.entries()) await db.query('UPDATE gate_criterion SET sort = $2 WHERE id = $1', [c.id, i + 1]);
+  });
+}
+
 /** Updates one criterion and lets the gate's status follow its criteria. */
 export async function updateCriterion(actor: Actor, scope: Scope, criterionId: string, input: { status: string; notes?: string }) {
   if (!CRITERION_STATUSES.includes(input.status)) throw new ValidationError('error.valueInvalid');
@@ -285,6 +383,7 @@ export async function updateCriterion(actor: Actor, scope: Scope, criterionId: s
       [criterionId, scope.projectId],
     );
     if (!row) throw new NotFoundError();
+    await requireOpenGate(db, scope, row.gate_id);
     const signed = input.status === 'met' || input.status === 'waived';
     await db.query(
       `UPDATE gate_criterion SET status = $2, notes = coalesce($3, notes),

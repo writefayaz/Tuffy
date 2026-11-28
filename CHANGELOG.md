@@ -29,6 +29,7 @@ First public version. Not yet tagged as 1.0.
 - A sample programme that fills every module.
 - Single sign-on with OpenID Connect.
 - Email notifications and a daily summary through any SMTP server.
+- Gate criteria can be added, reworded, reordered and removed per project.
 
 ### Known gaps
 
