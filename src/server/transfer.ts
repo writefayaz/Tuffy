@@ -20,7 +20,7 @@ export const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
 const MAX_ROWS = 100_000;
 
 /** Project tables that are deliberately not moved. */
-const NOT_MOVED = ['audit_log', 'agent_run', 'agent_proposal', 'project_member'];
+const NOT_MOVED = ['audit_log', 'agent_run', 'agent_proposal', 'project_member', 'signature_request'];
 /** Tables that belong to a project through a parent table instead of a project_id column. */
 const CHILDREN: Record<string, { parent: string; column: string }> = {
   gate_criterion: { parent: 'quality_gate', column: 'gate_id' },

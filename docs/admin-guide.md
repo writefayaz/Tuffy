@@ -76,7 +76,7 @@ dashboards.
 What does not move:
 
 - **Uploaded document files.** The document records arrive with no files; add them again.
-- **The audit log**, agent runs and proposals, and private dashboards.
+- **The audit log**, agent runs and proposals, signature requests, and private dashboards.
 - **The project team.** The person importing becomes the project's manager.
 
 People are matched by email address to members of the receiving organisation. A record

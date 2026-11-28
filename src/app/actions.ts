@@ -15,6 +15,7 @@ import * as planImport from '@/server/planImport';
 import * as portfolio from '@/server/portfolio';
 import * as reports from '@/server/reports';
 import * as sample from '@/server/sample';
+import * as signatures from '@/server/signatures';
 import * as projects from '@/server/projects';
 import * as records from '@/server/records';
 import { clearSessionCookie, currentActor, sessionToken, setSessionCookie } from '@/server/session';
@@ -293,4 +294,26 @@ export async function setMailPreferencesAction(input: { notifications: boolean; 
 
 export async function sendTestMailAction() {
   return withActor((actor) => notifications.sendTestMail(actor));
+}
+
+// ---------------------------------------------------------------- signatures
+
+export async function requestSignaturesAction(scope: Scope, input: { targetType: string; targetId: string; signerIds: string[]; order: string; message?: string }) {
+  return withActor((actor) => signatures.requestSignatures(actor, scope, input));
+}
+
+export async function sendSigningCodeAction(scope: Scope, id: string) {
+  return withActor((actor) => signatures.sendSigningCode(actor, scope, id));
+}
+
+export async function signRequestAction(scope: Scope, id: string, input: { code: string; name: string }) {
+  return withActor((actor) => signatures.signRequest(actor, scope, id, input));
+}
+
+export async function declineRequestAction(scope: Scope, id: string, reason: string) {
+  return withActor((actor) => signatures.declineRequest(actor, scope, id, reason));
+}
+
+export async function cancelRequestAction(scope: Scope, id: string) {
+  return withActor((actor) => signatures.cancelRequest(actor, scope, id));
 }

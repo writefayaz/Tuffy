@@ -270,3 +270,6 @@ blockquote { margin: 0; padding-left: 0.75rem; border-left: 2px solid var(--sapL
 /* Single sign-on button on the sign-in page */
 .sso-button { display: block; padding: 0.5rem 1rem; text-align: center; font-weight: bold; color: var(--sapButton_TextColor, #0064d9); border: 1px solid var(--sapButton_BorderColor, #0064d9); border-radius: var(--sapButton_BorderCornerRadius, 0.5rem); }
 .sso-button:hover { text-decoration: none; background: var(--sapButton_Hover_Background, #eaecee); }
+
+/* Signatures */
+.sign-mine { border-color: var(--sapSelectedColor, #0064d9); box-shadow: inset 3px 0 0 var(--sapSelectedColor, #0064d9); }

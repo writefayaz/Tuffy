@@ -19,6 +19,8 @@ import { getForecast, listAllocations, loadForecast, setAllocation } from '@/ser
 import { acceptProposal, listProposals, listRuns, rejectProposal, runHealthAgent, runRaidAgent, runReportAgent, useReportDraft } from '@/server/agents';
 import { setModelForTests } from '@/server/ai';
 import { createSampleProject } from '@/server/sample';
+import { setSenderForTests } from '@/server/mail';
+import { cancelRequest, canonical, declineRequest, fingerprintOf, listSignable, listSignatureRequests, requestSignatures, sendSigningCode, signRequest } from '@/server/signatures';
 import { exportProject, importProject, type ProjectFile } from '@/server/transfer';
 import { REGISTERS } from '@/lib/registers';
 import { can } from '@/server/permissions';
@@ -152,7 +154,7 @@ suite('data layer', () => {
     it('seeds workstreams and switches on the modules of a new implementation', async () => {
       expect(await count('SELECT count(*) AS n FROM project_workstream WHERE project_id = $1', [projectId])).toBe(32);
       const view = await getProject(owner, orgId, projectId);
-      expect(view.modules).toHaveLength(31);
+      expect(view.modules).toHaveLength(32);
       // The registers for conversions and upgrades stay off on a new implementation.
       expect(view.modules.filter((m) => !m.enabled).map((m) => m.key).sort()).toEqual(['conversion_runs', 'custom_code', 'service_levels', 'simplification_items', 'waves']);
     });
@@ -1373,6 +1375,145 @@ suite('data layer', () => {
       invalid.tables.task[0].progress = 500;
       await expect(importProject(owner, targetOrg, invalid)).rejects.toMatchObject({ key: 'error.transferDamaged' });
       expect(await count('SELECT count(*) AS n FROM project WHERE org_id = $1', [targetOrg])).toBe(projectsBefore);
+    });
+  });
+
+  describe('e-signature', () => {
+    const scope = () => ({ orgId, projectId });
+    const pm = () => people.project_manager;
+    const sponsor = () => people.executive_sponsor;
+    /** The codes "emailed" during the test, by recipient address. */
+    const codes = new Map<string, string>();
+    let changeId: string;
+    const find = async (id: string) => (await listSignatureRequests(owner, scope())).find((r) => r.id === id)!;
+    const codeFor = async (actor: Actor, id: string) => {
+      await sendSigningCode(actor, scope(), id);
+      return codes.get(actor.email)!;
+    };
+
+    it('hashes the same content the same way, whatever order it is written in', () => {
+      expect(canonical({ b: 1, a: [{ d: null, c: 'x' }] })).toBe('{"a":[{"c":"x","d":null}],"b":1}');
+      expect(fingerprintOf({ a: 1, b: 2 })).toBe(fingerprintOf({ b: 2, a: 1 }));
+      expect(fingerprintOf({ a: 1 })).not.toBe(fingerprintOf({ a: 2 }));
+    });
+
+    it('needs email to send the code, and freezes a copy of the record when asked', async () => {
+      changeId = await saveRecord(pm(), scope(), 'change', null, { title: 'Extend hypercare by two weeks', description: 'Requested by operations', change_type: 'timeline', requested_by_user_id: pm().userId, timeline_impact_days: '14' });
+      await expect(requestSignatures(people.viewer, scope(), { targetType: 'change', targetId: changeId, signerIds: [pm().userId], order: 'parallel' })).rejects.toBeInstanceOf(PermissionError);
+      await expect(requestSignatures(pm(), scope(), { targetType: 'change', targetId: changeId, signerIds: [], order: 'parallel' })).rejects.toMatchObject({ key: 'error.signersRequired' });
+      const id = await requestSignatures(pm(), scope(), { targetType: 'change', targetId: changeId, signerIds: [pm().userId], order: 'parallel' });
+      const request = await find(id);
+      expect(request).toMatchObject({ status: 'pending', target_label: expect.stringContaining('Extend hypercare'), record_no: expect.stringMatching(/-SIG-001$/) });
+      expect(request.snapshot).toMatchObject({ title: 'Extend hypercare by two weeks', timeline_impact_days: 14 });
+      expect(request.fingerprint).toBe(fingerprintOf(request.snapshot));
+      // No mail server: the code cannot be sent, so nobody can sign.
+      await expect(sendSigningCode(pm(), scope(), id)).rejects.toMatchObject({ key: 'error.signNeedsMail' });
+      await cancelRequest(pm(), scope(), id);
+      expect((await find(id)).status).toBe('cancelled');
+      await expect(cancelRequest(pm(), scope(), id)).rejects.toMatchObject({ key: 'error.signNotPending' });
+
+      Object.assign(process.env, { SMTP_HOST: 'mail.example.test', MAIL_FROM: 'tuffy@example.test', APP_URL: 'https://tuffy.example.test' });
+      setSenderForTests(async (_settings, mail) => {
+        const code = /\n(\d{6})\n/.exec(mail.text)?.[1];
+        if (code) codes.set(mail.to, code);
+      });
+    });
+
+    it('signs in order, with a one-time code that expires and locks', async () => {
+      const id = await requestSignatures(pm(), scope(), { targetType: 'change', targetId: changeId, signerIds: [pm().userId, sponsor().userId], order: 'sequential', message: 'Please sign' });
+      // Only the first in line can act; an outsider to the request cannot at all.
+      await expect(sendSigningCode(sponsor(), scope(), id)).rejects.toBeInstanceOf(PermissionError);
+      await expect(sendSigningCode(owner, scope(), id)).rejects.toBeInstanceOf(PermissionError);
+      expect((await myWork(pm(), orgId)).approvals.map((a) => [a.id, a.module])).toContainEqual([id, 'signatures']);
+      expect((await myWork(sponsor(), orgId)).approvals.some((a) => a.id === id)).toBe(false);
+
+      await expect(signRequest(pm(), scope(), id, { code: '000000', name: 'Person PM' })).rejects.toMatchObject({ key: 'error.codeExpired' });
+      const code = await codeFor(pm(), id);
+      expect(code).toMatch(/^\d{6}$/);
+      // Only a hash of the code is kept.
+      const stored = await pool().query('SELECT code_hash FROM signature_signer WHERE request_id = $1 AND user_id = $2', [id, pm().userId]);
+      expect(stored.rows[0].code_hash).toHaveLength(64);
+      expect(stored.rows[0].code_hash).not.toContain(code);
+
+      const wrong = code === '111111' ? '222222' : '111111';
+      await expect(signRequest(pm(), scope(), id, { code, name: ' ' })).rejects.toMatchObject({ key: 'error.signNameRequired' });
+      for (let i = 0; i < 5; i++) await expect(signRequest(pm(), scope(), id, { code: wrong, name: 'Person PM' })).rejects.toMatchObject({ key: 'error.codeWrong' });
+      // After five wrong codes even the right one is refused, until a new code is sent.
+      await expect(signRequest(pm(), scope(), id, { code, name: 'Person PM' })).rejects.toMatchObject({ key: 'error.codeLocked' });
+      const fresh = await codeFor(pm(), id);
+      await pool().query(`UPDATE signature_signer SET code_expires_at = now() - interval '1 minute' WHERE request_id = $1 AND user_id = $2`, [id, pm().userId]);
+      await expect(signRequest(pm(), scope(), id, { code: fresh, name: 'Person PM' })).rejects.toMatchObject({ key: 'error.codeExpired' });
+      await signRequest(pm(), scope(), id, { code: await codeFor(pm(), id), name: 'Priya Manager' });
+
+      let request = await find(id);
+      expect(request.status).toBe('pending');
+      expect(request.signers[0]).toMatchObject({ status: 'signed', signed_name: 'Priya Manager' });
+      // A used code cannot be used again, and now it is the sponsor's turn.
+      await expect(signRequest(pm(), scope(), id, { code: fresh, name: 'Priya Manager' })).rejects.toBeInstanceOf(PermissionError);
+      expect((await myWork(sponsor(), orgId)).approvals.some((a) => a.id === id)).toBe(true);
+      await signRequest(sponsor(), scope(), id, { code: await codeFor(sponsor(), id), name: 'Sam Sponsor' });
+
+      request = await find(id);
+      expect(request.status).toBe('completed');
+      expect(request.certificate_document_id).toBeTruthy();
+      // The certificate is a real PDF in the document register.
+      const doc = (await listRecords(owner, scope(), 'document')).find((d) => d.id === request.certificate_document_id)!;
+      expect(doc).toMatchObject({ doc_type: 'signoff_certificate', status: 'approved', version: 1 });
+      const version = (await listVersions(owner, scope())).find((v) => v.document_id === doc.id)!;
+      const pdf = await getVersionFile(owner, scope(), version.id);
+      expect(pdf.fileName).toMatch(/-SIG-002-certificate\.pdf$/);
+      expect(pdf.bytes.subarray(0, 5).toString()).toBe('%PDF-');
+      await expect(sendSigningCode(sponsor(), scope(), id)).rejects.toMatchObject({ key: 'error.signNotPending' });
+    });
+
+    it('stops signing when the record changes after the request', async () => {
+      const id = await requestSignatures(pm(), scope(), { targetType: 'change', targetId: changeId, signerIds: [pm().userId, sponsor().userId], order: 'parallel' });
+      await signRequest(pm(), scope(), id, { code: await codeFor(pm(), id), name: 'Priya Manager' });
+      // Touching a workflow-only field does not matter; changing the content does.
+      await pool().query('UPDATE change_request SET updated_at = now() WHERE id = $1', [changeId]);
+      const code = await codeFor(sponsor(), id);
+      const change = (await listRecords(owner, scope(), 'change')).find((c) => c.id === changeId)!;
+      await saveRecord(pm(), scope(), 'change', changeId, { ...change, timeline_impact_days: '30' });
+      await expect(signRequest(sponsor(), scope(), id, { code, name: 'Sam Sponsor' })).rejects.toMatchObject({ key: 'error.signChanged' });
+      const request = await find(id);
+      expect(request.status).toBe('changed');
+      expect(request.signers.map((s) => s.status)).toEqual(['signed', 'waiting']);
+      expect(request.certificate_document_id).toBeNull();
+      await expect(sendSigningCode(sponsor(), scope(), id)).rejects.toMatchObject({ key: 'error.signNotPending' });
+    });
+
+    it('lets a signer decline with a reason, which ends the request', async () => {
+      const id = await requestSignatures(pm(), scope(), { targetType: 'change', targetId: changeId, signerIds: [sponsor().userId], order: 'parallel' });
+      await expect(declineRequest(sponsor(), scope(), id, '  ')).rejects.toMatchObject({ key: 'error.declineReasonRequired' });
+      await expect(declineRequest(pm(), scope(), id, 'Not mine')).rejects.toBeInstanceOf(PermissionError);
+      await declineRequest(sponsor(), scope(), id, 'The cost is not covered');
+      const request = await find(id);
+      expect(request.status).toBe('declined');
+      expect(request.signers[0]).toMatchObject({ status: 'declined', decline_reason: 'The cost is not covered' });
+    });
+
+    it('signs a document by the hash of its file, and only records that qualify', async () => {
+      const docId = await saveRecord(owner, scope(), 'document', null, { title: 'Cutover plan', doc_type: 'cutover_plan' });
+      await expect(requestSignatures(pm(), scope(), { targetType: 'document', targetId: docId, signerIds: [pm().userId], order: 'parallel' })).rejects.toMatchObject({ key: 'error.signNeedsFile' });
+      await addVersion(owner, scope(), docId, { fileName: 'plan-v1.txt', bytes: new TextEncoder().encode('version one') });
+      const id = await requestSignatures(pm(), scope(), { targetType: 'document', targetId: docId, signerIds: [pm().userId], order: 'parallel' });
+      expect((await find(id)).snapshot).toMatchObject({ file_name: 'plan-v1.txt', file_sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
+      // A new file is a different document to sign.
+      await addVersion(owner, scope(), docId, { fileName: 'plan-v2.txt', bytes: new TextEncoder().encode('version two') });
+      await expect(sendSigningCode(pm(), scope(), id)).rejects.toMatchObject({ key: 'error.signChanged' });
+
+      const draft = await generateReport(pm(), scope(), { reportType: 'ad_hoc', periodStart: '2027-07-01', periodEnd: '2027-07-07' });
+      await expect(requestSignatures(pm(), scope(), { targetType: 'status_report', targetId: draft, signerIds: [pm().userId], order: 'parallel' })).rejects.toMatchObject({ key: 'error.signNeedsFinal' });
+      const activity = (await listRecords(owner, scope(), 'cutover')).find((a) => !a.is_checkpoint)!;
+      await expect(requestSignatures(pm(), scope(), { targetType: 'cutover', targetId: activity.id, signerIds: [pm().userId], order: 'parallel' })).rejects.toMatchObject({ key: 'error.signNeedsCheckpoint' });
+      await expect(requestSignatures(pm(), scope(), { targetType: 'task', targetId: docId, signerIds: [pm().userId], order: 'parallel' })).rejects.toMatchObject({ key: 'error.valueInvalid' });
+      const signable = await listSignable(pm(), scope());
+      expect(signable.gate).toHaveLength(6);
+      expect(signable.status_report.length).toBeGreaterThan(0);
+      expect(signable.cutover).toHaveLength(2);
+
+      for (const key of ['SMTP_HOST', 'MAIL_FROM', 'APP_URL']) delete process.env[key];
+      setSenderForTests(null);
     });
   });
 

@@ -493,7 +493,7 @@ export async function myWork(actor: Actor, orgId: string) {
   const params = [orgId, actor.userId, seesAll];
   type Row = Omit<WorkItem, 'overdue' | 'module' | 'kind'> & { status: string };
   const q = (sql: string) => rows<Row>(db, sql, params);
-  const [tasks, actions, approvals, changeApprovals, risks, issues] = await Promise.all([
+  const [tasks, actions, approvals, changeApprovals, signatures, risks, issues] = await Promise.all([
     q(`SELECT t.id, t.name AS title, t.end_date AS due, t.status, p.id AS "projectId", p.name AS "projectName"
        FROM task t JOIN project p ON p.id = t.project_id
        WHERE ${visible} AND t.assignee_user_id = $2 AND t.status <> 'completed' ORDER BY t.end_date`),
@@ -506,6 +506,12 @@ export async function myWork(actor: Actor, orgId: string) {
     q(`SELECT c.id, c.record_no || ' ' || c.title AS title, NULL AS due, c.status, p.id AS "projectId", p.name AS "projectName"
        FROM change_request c JOIN project p ON p.id = c.project_id
        WHERE ${visible} AND c.approver_user_id = $2 AND c.approval_status = 'pending' ORDER BY c.approval_at`),
+    // Signatures this person can give now: any of theirs, or only the next in line when signing is in order.
+    q(`SELECT r.id, r.record_no || ' ' || r.target_label AS title, NULL AS due, r.status, p.id AS "projectId", p.name AS "projectName"
+       FROM signature_request r JOIN project p ON p.id = r.project_id JOIN signature_signer s ON s.request_id = r.id
+       WHERE ${visible} AND s.user_id = $2 AND s.status = 'waiting' AND r.status = 'pending'
+         AND (r.sign_order = 'parallel' OR s.position = (SELECT min(position) FROM signature_signer w WHERE w.request_id = r.id AND w.status = 'waiting'))
+       ORDER BY r.created_at`),
     q(`SELECT r.id, r.record_no || ' ' || r.title AS title, r.target_date AS due, r.status, p.id AS "projectId", p.name AS "projectName"
        FROM risk r JOIN project p ON p.id = r.project_id
        WHERE ${visible} AND r.owner_user_id = $2 AND r.status IN ('open', 'mitigating', 'escalated')
@@ -521,7 +527,7 @@ export async function myWork(actor: Actor, orgId: string) {
   });
   return {
     work: [...tasks.map(item('task', 'plan')), ...actions.map(item('action', 'actions'))],
-    approvals: [...approvals.map(item('approval', 'decisions')), ...changeApprovals.map(item('approval', 'changes'))],
+    approvals: [...approvals.map(item('approval', 'decisions')), ...changeApprovals.map(item('approval', 'changes')), ...signatures.map(item('approval', 'signatures'))],
     risksAndIssues: [...risks.map(item('risk', 'risks')), ...issues.map(item('issue', 'issues'))],
     today,
   };

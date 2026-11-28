@@ -63,6 +63,9 @@ method.
 - Email through any SMTP server: a message when something is assigned to you or needs
   your approval, and a daily summary of what is waiting. Each person can switch it off.
 - Project export and import, to move a project between installations as one file.
+- E-signature on gates, final status reports, change requests, documents and cutover
+  checkpoints: a frozen copy with a fingerprint, a one-time code by email, and a PDF
+  certificate filed in the document register.
 - Risk-to-issue conversion, bulk completion of actions, and an approval flow for decisions.
 - Quality gates: tailor each gate's criteria, mark them met, then pass, pass with
   conditions or fail. Passing moves
@@ -76,8 +79,7 @@ method.
 - "View as role", so an administrator can check what each role sees.
 - Light and dark mode.
 
-Not built yet: e-signature. Their tabs are
-visible and marked as not built.
+Still to come: see the [roadmap](ROADMAP.md).
 
 ## Guides
 
@@ -86,6 +88,7 @@ visible and marked as not built.
 - [User guide, by role](docs/user-guide.md)
 - [Single sign-on](docs/sso.md)
 - [Email notifications](docs/email.md)
+- [E-signature](docs/signatures.md)
 - [Roadmap](ROADMAP.md) and [changelog](CHANGELOG.md)
 
 ## Run it

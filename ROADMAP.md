@@ -9,7 +9,6 @@ something, open an issue.
 
 ## Later
 
-- E-signature for gate decisions, final status reports and change requests.
 - Scope and Test Triage agents.
 - More dashboard widgets (timeline, calendar), dashboard filters and present mode.
 - Waves on tasks, gates and cutover activities for phased rollouts.
