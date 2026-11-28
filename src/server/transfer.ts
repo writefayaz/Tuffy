@@ -4,7 +4,7 @@ import { audit } from './audit';
 import { one, pool, rows, tx, type Db } from './db';
 import { PermissionError, ValidationError } from './errors';
 import { requireAccess, requirePermission } from './permissions';
-import { nextProjectCode } from './projects';
+import { checkDemoLimit, nextProjectCode } from './projects';
 
 // Moving a project between installations. Export writes one JSON file; import creates a
 // new project from such a file.
@@ -140,6 +140,7 @@ export async function importProject(actor: Actor, orgId: string, input: unknown)
   try {
     return await tx(async (db) => {
       await requirePermission(db, actor, 'project.create', { orgId });
+      await checkDemoLimit(db, orgId);
       const cat = await catalogue(db);
       const org = await one<{ short_code: string }>(db, 'SELECT short_code FROM organisation WHERE id = $1', [orgId]);
       const members = await rows<{ user_id: string; email: string }>(

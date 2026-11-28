@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { DEMO_PROJECT_LIMIT, demoMode } from '@/lib/demo';
 import { effectiveVariant } from './templates';
 import { isIsoDate, placeInSpan, spreadPhases, todayIso } from '@/lib/dates';
 import { overallHealth, scheduleHealth, type HealthTask, type Rag, type ScheduleHealth } from '@/lib/health';
@@ -148,6 +149,13 @@ export async function nextProjectCode(db: Db, orgId: string, shortCode: string):
 
 // ------------------------------------------------------------------ create (with seeding)
 
+/** In demo mode an organisation holds the sample and one more project. */
+export async function checkDemoLimit(db: Db, orgId: string): Promise<void> {
+  if (!demoMode()) return;
+  const row = await one<{ n: string }>(db, 'SELECT count(*) AS n FROM project WHERE org_id = $1', [orgId]);
+  if (Number(row!.n) >= DEMO_PROJECT_LIMIT) throw new ValidationError('error.demoProjectLimit');
+}
+
 /**
  * Creates a project and seeds it from its template: phases spread over the project dates,
  * starter tasks and milestones, quality gates with criteria, workstreams and module switches.
@@ -162,6 +170,7 @@ export async function createProject(actor: Actor, orgId: string, input: ProjectI
 
   return tx(async (db) => {
     await requirePermission(db, actor, 'project.create', { orgId });
+    await checkDemoLimit(db, orgId);
     // The organisation's own version of the template, if it has changed it.
     const chosen = await effectiveVariant(db, orgId, input.projectType);
     if (!chosen) throw new ValidationError('error.projectTypeUnknown');

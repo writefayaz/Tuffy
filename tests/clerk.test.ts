@@ -6,6 +6,11 @@ import { clerkSettings } from '@/lib/clerkSettings';
 import { actorFromToken, signUp } from '@/server/accounts';
 import { claimsFromClerk, signInWithClerk, type ClerkPerson } from '@/server/clerk';
 import { closePool, pool } from '@/server/db';
+import { ensureDemoWorkspace } from '@/server/demo';
+import { createOrg, listOrgs } from '@/server/orgs';
+import { createProject, listProjects } from '@/server/projects';
+import { createSampleProject } from '@/server/sample';
+import { exportProject, importProject } from '@/server/transfer';
 
 const url = process.env.TEST_DATABASE_URL;
 const suite = url ? describe : describe.skip;
@@ -77,6 +82,62 @@ suite('Clerk sign-in', () => {
     const actor = (await actorFromToken(await signInWithClerk(who)))!;
     await pool().query('UPDATE app_user SET disabled = true WHERE id = $1', [actor.userId]);
     await expect(signInWithClerk(who)).rejects.toMatchObject({ key: 'error.signInFailed' });
+  });
+});
+
+suite('demo mode', () => {
+  beforeAll(async () => {
+    await migrate(url);
+    process.env.DATABASE_URL = url;
+  });
+  afterAll(async () => {
+    delete process.env.DEMO_MODE;
+    await closePool();
+  });
+  const project = { projectType: 'new_implementation', startDate: '2028-01-01', endDate: '2028-12-31', budget: 1000, currency: 'USD' };
+
+  it('does nothing when demo mode is off', async () => {
+    delete process.env.DEMO_MODE;
+    const actor = (await actorFromToken(await signInWithClerk(person())))!;
+    expect(await ensureDemoWorkspace(actor)).toBeNull();
+    expect(await listOrgs(actor)).toEqual([]);
+  });
+
+  it('gives a newcomer one workspace with the sample programme, once', async () => {
+    process.env.DEMO_MODE = 'true';
+    const actor = (await actorFromToken(await signInWithClerk(person({ firstName: 'Dana', lastName: 'Demo' }))))!;
+    // Two page loads at the same moment still make one workspace.
+    const [a, b] = await Promise.all([ensureDemoWorkspace(actor), ensureDemoWorkspace(actor)]);
+    expect(a).toBeTruthy();
+    expect(b).toBe(a);
+    const orgs = await listOrgs(actor);
+    expect(orgs).toHaveLength(1);
+    expect(orgs[0].name).toBe("Dana's workspace");
+    const projects = await listProjects(actor, a!);
+    expect(projects.map((p) => p.name)).toEqual([expect.stringContaining('(sample)')]);
+    // Coming back later changes nothing.
+    expect(await ensureDemoWorkspace(actor)).toBeNull();
+    expect(await listOrgs(actor)).toHaveLength(1);
+
+    // One project of their own, and no more by any route.
+    const own = await createProject(actor, a!, { ...project, name: 'My own project' });
+    await expect(createProject(actor, a!, { ...project, name: 'One too many' })).rejects.toMatchObject({ key: 'error.demoProjectLimit' });
+    await expect(createSampleProject(actor, a!)).rejects.toMatchObject({ key: 'error.demoProjectLimit' });
+    const file = await exportProject(actor, { orgId: a!, projectId: own });
+    await expect(importProject(actor, a!, JSON.parse(JSON.stringify(file)))).rejects.toMatchObject({ key: 'error.demoProjectLimit' });
+    expect(await listProjects(actor, a!)).toHaveLength(2);
+    // And no second organisation.
+    await expect(createOrg(actor, { name: 'Another one' })).rejects.toMatchObject({ key: 'error.demoOneOrg' });
+  });
+
+  it('keeps each visitor in their own workspace', async () => {
+    process.env.DEMO_MODE = 'true';
+    const one = (await actorFromToken(await signInWithClerk(person())))!;
+    const two = (await actorFromToken(await signInWithClerk(person())))!;
+    const first = (await ensureDemoWorkspace(one))!;
+    const second = (await ensureDemoWorkspace(two))!;
+    expect(second).not.toBe(first);
+    await expect(listProjects(two, first)).rejects.toBeTruthy();
   });
 });
 

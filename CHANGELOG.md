@@ -35,6 +35,8 @@ First public version. Not yet tagged as 1.0.
 - Excel and CSV import for test cases and cutover activities.
 - An administrator screen for changing project templates, per organisation.
 - Sign-in and registration through Clerk, switched on by two settings.
+- Demo mode: each person who registers gets their own organisation with the sample
+  programme and may add one project of their own.
 
 ### Known gaps
 

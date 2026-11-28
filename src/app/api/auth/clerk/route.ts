@@ -1,7 +1,9 @@
 import { auth, clerkClient } from '@clerk/nextjs/server';
 import { NextResponse } from 'next/server';
 import { clerkSettings } from '@/lib/clerkSettings';
+import { actorFromToken } from '@/server/accounts';
 import { signInWithClerk } from '@/server/clerk';
+import { ensureDemoWorkspace } from '@/server/demo';
 import { AppError } from '@/server/errors';
 import { setSessionCookie } from '@/server/session';
 
@@ -16,7 +18,11 @@ export async function GET(request: Request) {
     const { userId } = await auth();
     if (!userId) return to('/sign-in');
     const user = await (await clerkClient()).users.getUser(userId);
-    await setSessionCookie(await signInWithClerk(user));
+    const token = await signInWithClerk(user);
+    await setSessionCookie(token);
+    // In demo mode, have the workspace ready before the first page loads.
+    const actor = await actorFromToken(token);
+    if (actor) await ensureDemoWorkspace(actor);
     return to('/');
   } catch (err) {
     if (!(err instanceof AppError)) console.error(err);

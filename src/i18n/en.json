@@ -548,7 +548,9 @@
     "caseDuplicate": "A test case with this title already exists in the scenario.",
     "sequenceDuplicate": "This sequence number appears twice in the file.",
     "predecessorUnknown": "The predecessor is not a sequence number in the file or in the runbook.",
-    "workstreamTwice": "Two workstreams have the same name."
+    "workstreamTwice": "Two workstreams have the same name.",
+    "demoOneOrg": "The demo gives you one organisation. Get in touch for your own installation.",
+    "demoProjectLimit": "The demo allows one project of your own next to the sample. Get in touch for your own installation."
   },
   "field": {
     "record_no": "No.",
@@ -1635,5 +1637,8 @@
   "workstreamKind": {
     "sap_module": "SAP module",
     "business": "Business area"
+  },
+  "demo": {
+    "strip": "This is a demo. Explore the sample programme and create one project of your own. Do not enter confidential data; demo data may be removed at any time."
   }
 }

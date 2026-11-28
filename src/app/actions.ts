@@ -9,6 +9,7 @@ import type { Actor } from '@/server/actor';
 import { AppError } from '@/server/errors';
 import * as dashboards from '@/server/dashboards';
 import * as delivery from '@/server/delivery';
+import * as demo from '@/server/demo';
 import * as money from '@/server/money';
 import * as notifications from '@/server/notifications';
 import * as orgs from '@/server/orgs';
@@ -48,15 +49,22 @@ async function withActor<T>(fn: (actor: Actor) => Promise<T>): Promise<Result<T>
 
 // ---------------------------------------------------------------- accounts
 
+/** Sets the session cookie and, in demo mode, makes sure the person has their workspace before the first page loads. */
+async function openSession(token: string) {
+  await setSessionCookie(token);
+  const actor = await accounts.actorFromToken(token);
+  if (actor) await demo.ensureDemoWorkspace(actor);
+}
+
 export async function signInAction(email: string, password: string) {
   return run(async () => {
-    await setSessionCookie(await accounts.signIn(email, password));
+    await openSession(await accounts.signIn(email, password));
   });
 }
 
 export async function signUpAction(input: { name: string; email: string; password: string }) {
   return run(async () => {
-    await setSessionCookie(await accounts.signUp(input));
+    await openSession(await accounts.signUp(input));
   });
 }
 

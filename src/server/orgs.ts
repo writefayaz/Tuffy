@@ -1,3 +1,4 @@
+import { demoMode } from '@/lib/demo';
 import type { Actor } from './actor';
 import { insertUser, normaliseEmail } from './accounts';
 import { audit } from './audit';
@@ -65,10 +66,12 @@ export async function listOrgs(actor: Actor) {
 }
 
 /** Any signed-in person may create an organisation and becomes its owner. */
-export async function createOrg(actor: Actor, input: OrgInput): Promise<string> {
+export async function createOrg(actor: Actor, input: OrgInput, options: { demoSetup?: boolean } = {}): Promise<string> {
   if (!input.name?.trim()) throw new ValidationError('error.nameRequired');
   const shortCode = cleanShortCode(input.shortCode?.trim() || suggestShortCode(input.name));
   return tx(async (db) => {
+    // In demo mode a person works in the one organisation that was set up for them.
+    if (demoMode() && !options.demoSetup) throw new ValidationError('error.demoOneOrg');
     const taken = await one(db, 'SELECT 1 FROM organisation WHERE upper(short_code) = $1', [shortCode]);
     if (taken) throw new ValidationError('error.shortCodeTaken');
     const org = await one<{ id: string }>(

@@ -44,3 +44,22 @@ Use Clerk's development keys (`pk_test_`, `sk_test_`) while trying it and produc
 - **Removing someone.** Deleting a user in Clerk stops new sign-ins. A session already open
   in Tuffy lasts until it ends (14 days at most) or the account is disabled in Tuffy.
 - **Signing out** ends both the Tuffy and the Clerk session.
+
+## Demo mode
+
+For a public "come and try it" installation, also set:
+
+```
+DEMO_MODE=true
+```
+
+Then each person who registers:
+
+- gets their own organisation, named after them, with the sample programme loaded;
+- may create one project of their own next to the sample (an imported project counts);
+- cannot create a second organisation;
+- sees a notice at the top of every page that this is a demo and that data may be removed.
+
+Visitors cannot see each other's organisations. The limits apply to everyone on the
+installation, including you, so keep demo mode for the demo address only. Nothing is
+removed automatically; clearing out old demo data is a database job you run yourself.
