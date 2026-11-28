@@ -25,10 +25,14 @@ import { Fragment, useState } from 'react';
 import { addMemberAction, changeMemberRoleAction, removeMemberAction, updateOrgAction } from '@/app/actions';
 import { ErrorStrip, Field, useAction } from '@/components/ui';
 import { t } from '@/i18n';
+import type { Template } from '@/server/templates';
+import { TemplateEditor, TemplateList, type TemplateRow } from './TemplatesView';
 
 interface Props {
   orgId: string;
-  section: 'team' | 'roles' | 'audit' | 'settings';
+  section: 'team' | 'roles' | 'audit' | 'templates' | 'settings';
+  templates: TemplateRow[];
+  template: Template | null;
   org: {
     name: string;
     short_code: string;
@@ -58,7 +62,7 @@ interface Props {
 }
 
 const AUDIT_ACTIONS = ['created', 'updated', 'deleted', 'seeded', 'invited', 'revoked'];
-const AUDIT_TYPES = ['organisation', 'member', 'project', 'project_member', 'phase', 'task', 'milestone', 'quality_gate', 'gate_criterion', 'module'];
+const AUDIT_TYPES = ['organisation', 'member', 'project', 'project_member', 'phase', 'task', 'milestone', 'quality_gate', 'gate_criterion', 'module', 'template'];
 
 export function AdminView(props: Props) {
   const base = `/o/${props.orgId}/admin`;
@@ -73,7 +77,7 @@ export function AdminView(props: Props) {
         </div>
       </div>
       <nav className="tabs">
-        {(['team', 'roles', 'audit', 'settings'] as const).map((s) => (
+        {(['team', 'roles', 'audit', 'templates', 'settings'] as const).map((s) => (
           <Link key={s} href={`${base}?section=${s}`} aria-current={s === props.section ? 'page' : undefined}>
             {t(`admin.${s}`)}
           </Link>
@@ -82,6 +86,14 @@ export function AdminView(props: Props) {
       {props.section === 'team' ? <Team {...props} /> : null}
       {props.section === 'roles' ? <Matrix {...props} /> : null}
       {props.section === 'audit' ? <Audit {...props} /> : null}
+      {props.section === 'templates' ? (
+        props.template ? (
+          // A key per template, so the editor starts afresh when another one is opened.
+          <TemplateEditor key={props.template.projectType} orgId={props.orgId} template={props.template} canEdit={props.canSettings} />
+        ) : (
+          <TemplateList orgId={props.orgId} list={props.templates} canEdit={props.canSettings} />
+        )
+      ) : null}
       {props.section === 'settings' ? <Settings {...props} /> : null}
     </div>
   );

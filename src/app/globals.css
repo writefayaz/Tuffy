@@ -273,3 +273,12 @@ blockquote { margin: 0; padding-left: 0.75rem; border-left: 2px solid var(--sapL
 
 /* Signatures */
 .sign-mine { border-color: var(--sapSelectedColor, #0064d9); box-shadow: inset 3px 0 0 var(--sapSelectedColor, #0064d9); }
+
+/* Template editor: plain tables of inputs. */
+.tpl { width: 100%; border-collapse: collapse; }
+.tpl th { text-align: left; font-weight: normal; font-size: 0.8125rem; color: var(--sapContent_LabelColor, #556b82); padding: 0.25rem 0.5rem 0.25rem 0; }
+.tpl td { padding: 0.1875rem 0.5rem 0.1875rem 0; vertical-align: middle; }
+.tpl td > [ui5-input], .tpl td > [ui5-select] { width: 100%; }
+.tpl .tpl-num { width: 5rem; min-width: 5rem; }
+.tpl-buttons { white-space: nowrap; text-align: right; }
+.tpl-modules { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); margin-top: 0.5rem; }

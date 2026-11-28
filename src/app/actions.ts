@@ -17,6 +17,7 @@ import * as reports from '@/server/reports';
 import * as sample from '@/server/sample';
 import * as sheetImport from '@/server/sheetImport';
 import * as signatures from '@/server/signatures';
+import * as templates from '@/server/templates';
 import * as projects from '@/server/projects';
 import * as records from '@/server/records';
 import { clearSessionCookie, currentActor, sessionToken, setSessionCookie } from '@/server/session';
@@ -81,6 +82,14 @@ export async function createOrgAction(input: orgs.OrgInput) {
 
 export async function updateOrgAction(orgId: string, input: orgs.OrgInput & { aiEnabled?: boolean }) {
   return withActor((actor) => orgs.updateOrg(actor, orgId, input));
+}
+
+export async function saveTemplateAction(orgId: string, projectType: string, input: templates.TemplateContent) {
+  return withActor((actor) => templates.saveTemplate(actor, orgId, projectType, input));
+}
+
+export async function resetTemplateAction(orgId: string, projectType: string) {
+  return withActor((actor) => templates.resetTemplate(actor, orgId, projectType));
 }
 
 export async function addMemberAction(orgId: string, input: { name: string; email: string; role: string; password?: string }) {

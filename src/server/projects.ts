@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { effectiveVariant } from './templates';
 import { isIsoDate, placeInSpan, spreadPhases, todayIso } from '@/lib/dates';
 import { overallHealth, scheduleHealth, type HealthTask, type Rag, type ScheduleHealth } from '@/lib/health';
 import type { Actor } from './actor';
@@ -94,6 +95,7 @@ function validateProjectFields(input: ProjectInput) {
 
 export async function getWizardInfo(actor: Actor, orgId: string) {
   await requirePermission(pool(), actor, 'project.create', { orgId });
+  // An organisation's own copy of a template wins over the built-in one, and always seeds its tasks.
   const types = await rows<{
     key: string;
     seed_tasks: boolean;
@@ -103,12 +105,13 @@ export async function getWizardInfo(actor: Actor, orgId: string) {
     milestones: string;
   }>(
     pool(),
-    `SELECT t.key, t.seed_tasks,
-       (SELECT count(*) FROM template_phase p WHERE p.variant_key = t.variant_key) AS phases,
-       (SELECT count(*) FROM template_gate g WHERE g.variant_key = t.variant_key) AS gates,
-       (SELECT count(*) FROM template_task k WHERE k.variant_key = t.variant_key AND NOT k.is_milestone) AS tasks,
-       (SELECT count(*) FROM template_task k WHERE k.variant_key = t.variant_key AND k.is_milestone) AS milestones
-     FROM project_type t ORDER BY t.sort`,
+    `SELECT t.key, (t.seed_tasks OR o.variant_key IS NOT NULL) AS seed_tasks,
+       (SELECT count(*) FROM template_phase p WHERE p.variant_key = coalesce(o.variant_key, t.variant_key)) AS phases,
+       (SELECT count(*) FROM template_gate g WHERE g.variant_key = coalesce(o.variant_key, t.variant_key)) AS gates,
+       (SELECT count(*) FROM template_task k WHERE k.variant_key = coalesce(o.variant_key, t.variant_key) AND NOT k.is_milestone) AS tasks,
+       (SELECT count(*) FROM template_task k WHERE k.variant_key = coalesce(o.variant_key, t.variant_key) AND k.is_milestone) AS milestones
+     FROM project_type t LEFT JOIN org_template o ON o.project_type = t.key AND o.org_id = $1 ORDER BY t.sort`,
+    [orgId],
   );
   const phases = await rows<{ sort: number; name: string }>(
     pool(),
@@ -159,12 +162,10 @@ export async function createProject(actor: Actor, orgId: string, input: ProjectI
 
   return tx(async (db) => {
     await requirePermission(db, actor, 'project.create', { orgId });
-    const type = await one<{ variant_key: string; seed_tasks: boolean }>(
-      db,
-      'SELECT variant_key, seed_tasks FROM project_type WHERE key = $1',
-      [input.projectType],
-    );
-    if (!type) throw new ValidationError('error.projectTypeUnknown');
+    // The organisation's own version of the template, if it has changed it.
+    const chosen = await effectiveVariant(db, orgId, input.projectType);
+    if (!chosen) throw new ValidationError('error.projectTypeUnknown');
+    const type = { variant_key: chosen.key, seed_tasks: chosen.seedTasks };
     const variant = await one<{ platform: string; method: string }>(
       db,
       'SELECT platform, method FROM template_variant WHERE key = $1',

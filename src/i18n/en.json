@@ -343,7 +343,8 @@
     "project": "Project",
     "auditText": "The newest {n} entries. Every change is recorded, including each row seeded into a new project.",
     "ai": "AI features",
-    "aiText": "Off by default. AI agents arrive in a later release and need a key in the server settings."
+    "aiText": "Off by default. AI agents arrive in a later release and need a key in the server settings.",
+    "templates": "Project templates"
   },
   "role": {
     "admin": "Admin",
@@ -545,7 +546,8 @@
     "declineReasonRequired": "Say why you decline.",
     "caseDuplicate": "A test case with this title already exists in the scenario.",
     "sequenceDuplicate": "This sequence number appears twice in the file.",
-    "predecessorUnknown": "The predecessor is not a sequence number in the file or in the runbook."
+    "predecessorUnknown": "The predecessor is not a sequence number in the file or in the runbook.",
+    "workstreamTwice": "Two workstreams have the same name."
   },
   "field": {
     "record_no": "No.",
@@ -1592,5 +1594,45 @@
     "certSignedAt": "Signed on {at}, confirmed with a one-time code sent to the signer's account email",
     "certNote1": "This certificate records that the people named signed the record identified by the fingerprint above.",
     "certNote2": "It was produced by Tuffy. It is not a qualified electronic signature under any signature law."
+  },
+  "template": {
+    "text": "A template is what a new project of a type starts with. Changes here apply to projects created from now on in this organisation. Existing projects do not change.",
+    "type": "Project type",
+    "state": "Version",
+    "builtIn": "Built-in",
+    "own": "Changed by this organisation",
+    "count": "{tasks} starter tasks and milestones, {criteria} gate criteria",
+    "edit": "Edit",
+    "view": "Open",
+    "back": "All templates",
+    "tasks": "Starter tasks and milestones",
+    "tasksText": "Each task sits inside its phase. Start and end are a share of the phase, from 0 to 100, so the dates follow whatever dates the project is given. A milestone is one day, at its end value.",
+    "criteria": "Gate criteria",
+    "criteriaText": "The checklist each quality gate starts with. A project can still change its own list afterwards.",
+    "workstreams": "Workstreams",
+    "modules": "Modules switched on at the start",
+    "modulesText": "A project can switch modules on and off later in its settings.",
+    "phase": "Phase",
+    "taskName": "Task or milestone",
+    "milestone": "Milestone",
+    "startPct": "Start %",
+    "endPct": "End %",
+    "criterion": "Criterion",
+    "workstream": "Workstream",
+    "addTask": "Add a task",
+    "addCriterion": "Add a criterion",
+    "addWorkstream": "Add a workstream",
+    "noTasks": "No starter tasks in this phase.",
+    "noCriteria": "No criteria for this gate.",
+    "reset": "Go back to the built-in template",
+    "resetTitle": "Go back to the built-in template?",
+    "resetText": "This removes your organisation's changes to this template. New projects of this type will start from the built-in version again. Projects that already exist keep what they have.",
+    "readOnly": "Only people who may manage the organisation settings can change templates.",
+    "unsaved": "You have changes that are not saved.",
+    "phasesFixed": "The phases and quality gates themselves are fixed by the method and cannot be changed here."
+  },
+  "workstreamKind": {
+    "sap_module": "SAP module",
+    "business": "Business area"
   }
 }

@@ -2,9 +2,10 @@ import { t } from '@/i18n';
 import { getMatrix, getOrg, listAudit, listMembers } from '@/server/orgs';
 import { orNotFound } from '@/server/page';
 import { requireActor } from '@/server/session';
+import { getTemplate, listTemplates } from '@/server/templates';
 import { AdminView } from './AdminView';
 
-const SECTIONS = ['team', 'roles', 'audit', 'settings'] as const;
+const SECTIONS = ['team', 'roles', 'audit', 'templates', 'settings'] as const;
 const AUDIT_LIMIT = 300;
 
 export default async function AdminPage({
@@ -30,6 +31,10 @@ export default async function AdminPage({
       ? listAudit(actor, orgId, { action: query.action || undefined, entityType: query.type || undefined, limit: AUDIT_LIMIT })
       : Promise.resolve([]),
   ]);
+  const templates = section === 'templates' ? await listTemplates(actor, orgId) : [];
+  // On the Templates section, ?type= names the template that is open.
+  const open = section === 'templates' ? templates.find((x) => x.projectType === query.type) : undefined;
+  const template = open ? await getTemplate(actor, orgId, open.projectType) : null;
   return (
     <AdminView
       orgId={orgId}
@@ -40,6 +45,8 @@ export default async function AdminPage({
       members={members}
       matrix={matrix}
       audit={audit}
+      templates={templates}
+      template={template}
       auditFilter={{ action: query.action ?? '', type: query.type ?? '' }}
       auditLimit={AUDIT_LIMIT}
     />

@@ -33,6 +33,8 @@ method.
 - Project templates for a new implementation, a system conversion and an upgrade, each
   with its own starter plan and gate criteria. Conversions and upgrades add registers
   for conversion runs, simplification items and custom code.
+- An organisation can change its templates: the starter tasks, gate criteria, workstreams
+  and modules a new project of each type begins with. The built-in ones stay as they are.
 - Budget lines, a cost log, people with a monthly allocation grid, and fixed-fee
   contracts with payment milestones.
 - A budget forecast: budget, actual, burn rate, forecast at completion and variance,

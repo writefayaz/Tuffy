@@ -89,6 +89,11 @@ export async function exportProject(actor: Actor, scope: { orgId: string; projec
   for (const p of ['project.edit', 'budget.view']) if (!access.permissions.has(p)) throw new PermissionError(p);
   const cat = await catalogue(db);
   const project = await one<Record<string, unknown>>(db, 'SELECT * FROM project WHERE id = $1 AND org_id = $2', [scope.projectId, scope.orgId]);
+  if (project) {
+    // An organisation's own copy of a template exists only here; the file names the built-in one it came from.
+    const variant = await one<{ key: string }>(db, 'SELECT coalesce(base_key, key) AS key FROM template_variant WHERE key = $1', [project.variant_key]);
+    project.variant_key = variant!.key;
+  }
   const org = await one<{ short_code: string }>(db, 'SELECT short_code FROM organisation WHERE id = $1', [scope.orgId]);
   const tables: ProjectFile['tables'] = {};
   for (const table of cat.order) {
@@ -205,8 +210,17 @@ export async function importProject(actor: Actor, orgId: string, input: unknown)
       // The project itself. Its code must be free in this organisation.
       const wanted = typeof file.project.code === 'string' ? file.project.code.toUpperCase() : '';
       const taken = !/^[A-Z0-9][A-Z0-9-]{1,19}$/.test(wanted) || (await one(db, 'SELECT 1 FROM project WHERE org_id = $1 AND upper(code) = $2', [orgId, wanted]));
+      // Only a built-in template can be named; anything else falls back to the one for the project type.
+      const variant = await one<{ key: string }>(
+        db,
+        `SELECT coalesce((SELECT key FROM template_variant WHERE key = $1 AND org_id IS NULL),
+                         (SELECT variant_key FROM project_type WHERE key = $2)) AS key`,
+        [String(file.project.variant_key ?? ''), String(file.project.project_type ?? '')],
+      );
+      if (!variant?.key) throw new ValidationError('error.projectTypeUnknown');
       await insert('project', file.project, {
         org_id: orgId,
+        variant_key: variant.key,
         code: taken ? await nextProjectCode(db, orgId, org!.short_code) : wanted,
         current_phase_id: null,
         created_by: actor.userId,

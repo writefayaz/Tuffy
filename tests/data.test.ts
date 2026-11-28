@@ -23,6 +23,7 @@ import { importCutover, importTestCases } from '@/server/sheetImport';
 import { setSenderForTests } from '@/server/mail';
 import { cancelRequest, canonical, declineRequest, fingerprintOf, listSignable, listSignatureRequests, requestSignatures, sendSigningCode, signRequest } from '@/server/signatures';
 import { exportProject, importProject, type ProjectFile } from '@/server/transfer';
+import { getTemplate, listTemplates, resetTemplate, saveTemplate, type TemplateContent } from '@/server/templates';
 import { REGISTERS } from '@/lib/registers';
 import { can } from '@/server/permissions';
 import { getPortfolio, setRate } from '@/server/portfolio';
@@ -1580,6 +1581,130 @@ suite('data layer', () => {
 
       for (const key of ['SMTP_HOST', 'MAIL_FROM', 'APP_URL']) delete process.env[key];
       setSenderForTests(null);
+    });
+  });
+
+  describe('editing templates', () => {
+    let lab: string;
+    let made: string;
+    const content = async (type: string): Promise<TemplateContent> => {
+      const { tasks, criteria, workstreams, modules } = await getTemplate(owner, lab, type);
+      return { tasks, criteria, workstreams, modules };
+    };
+    const builtInRows = () => count(`SELECT count(*) AS n FROM template_task k JOIN template_variant v ON v.key = k.variant_key WHERE v.org_id IS NULL`);
+    const base = { startDate: '2028-01-01', endDate: '2028-12-31', budget: 1000, currency: 'USD' };
+
+    it('shows every project type with its built-in template', async () => {
+      lab = await createOrg(owner, { name: 'Template Lab' });
+      await addMember(owner, lab, { name: people.viewer.name, email: people.viewer.email, role: 'viewer' });
+      const list = await listTemplates(owner, lab);
+      expect(list.every((x) => !x.customised)).toBe(true);
+      expect(list.find((x) => x.projectType === 'new_implementation')!.tasks).toBeGreaterThan(10);
+      // Custom starts empty.
+      expect(list.find((x) => x.projectType === 'custom')!.tasks).toBe(0);
+      const tpl = await getTemplate(people.viewer, lab, 'new_implementation');
+      expect(tpl.phases).toHaveLength(6);
+      expect(tpl.gates.length).toBeGreaterThan(0);
+      await expect(getTemplate(owner, lab, 'nope')).rejects.toBeInstanceOf(NotFoundError);
+    });
+
+    it('saves a version for one organisation and leaves the built-in template alone', async () => {
+      const before = await builtInRows();
+      const c = await content('new_implementation');
+      const gate = c.criteria[0].gate_code;
+      const off = (await getTemplate(owner, lab, 'new_implementation')).moduleList.find((m) => m.can_disable && c.modules[m.key])!.key;
+      const never = (await getTemplate(owner, lab, 'new_implementation')).moduleList.find((m) => !m.can_disable)!.key;
+      const next: TemplateContent = {
+        tasks: [
+          ...c.tasks.slice(0, 2),
+          { phase_sort: 3, name: ' Lab kick-off ', is_milestone: true, milestone_type: 'other', start_pct: 0, end_pct: 40 },
+        ],
+        criteria: [...c.criteria.filter((x) => x.gate_code !== gate), { gate_code: gate, text: 'Lab charter signed', category: 'approval', mandatory: true }],
+        workstreams: [{ name: 'Finance', kind: 'sap_module' }, { name: 'Change', kind: 'business' }],
+        modules: { ...c.modules, [off]: false, [never]: false },
+      };
+      await expect(saveTemplate(people.viewer, lab, 'new_implementation', next)).rejects.toBeInstanceOf(PermissionError);
+      await saveTemplate(owner, lab, 'new_implementation', next);
+
+      const tpl = await getTemplate(owner, lab, 'new_implementation');
+      expect(tpl.customised).toBe(true);
+      expect(tpl.tasks).toHaveLength(3);
+      // A milestone is one day: it starts where it ends.
+      expect(tpl.tasks.find((x) => x.name === 'Lab kick-off')).toMatchObject({ phase_sort: 3, is_milestone: true, start_pct: 40, end_pct: 40 });
+      expect(tpl.criteria.filter((x) => x.gate_code === gate)).toEqual([{ gate_code: gate, text: 'Lab charter signed', category: 'approval', mandatory: true }]);
+      expect(tpl.workstreams.map((w) => w.name)).toEqual(['Finance', 'Change']);
+      expect(tpl.modules[off]).toBe(false);
+      // A module that cannot be switched off stays on.
+      expect(tpl.modules[never]).toBe(true);
+
+      // Nothing built in has changed, and the first organisation still gets the built-in template.
+      expect(await builtInRows()).toBe(before);
+      expect((await getTemplate(owner, orgId, 'new_implementation')).customised).toBe(false);
+      expect((await getTemplate(owner, orgId, 'new_implementation')).tasks).toHaveLength(c.tasks.length);
+      expect((await listTemplates(owner, lab)).filter((x) => x.customised).map((x) => x.projectType)).toEqual(['new_implementation']);
+      expect(await listAudit(owner, lab, { entityType: 'template' })).toHaveLength(1);
+
+      // A second save changes the same copy.
+      await saveTemplate(owner, lab, 'new_implementation', { ...next, workstreams: [...next.workstreams, { name: 'Data', kind: 'business' }] });
+      expect(await count('SELECT count(*) AS n FROM template_variant WHERE org_id = $1', [lab])).toBe(1);
+      expect((await getTemplate(owner, lab, 'new_implementation')).workstreams).toHaveLength(3);
+    });
+
+    it('refuses content that makes no sense', async () => {
+      const c = await content('new_implementation');
+      const task = { phase_sort: 1, name: 'T', is_milestone: false, milestone_type: null, start_pct: 0, end_pct: 50 };
+      const save = (change: Partial<TemplateContent>) => saveTemplate(owner, lab, 'new_implementation', { ...c, ...change });
+      await expect(save({ tasks: [{ ...task, name: ' ' }] })).rejects.toBeInstanceOf(ValidationError);
+      await expect(save({ tasks: [{ ...task, phase_sort: 99 }] })).rejects.toBeInstanceOf(ValidationError);
+      await expect(save({ tasks: [{ ...task, end_pct: 120 }] })).rejects.toBeInstanceOf(ValidationError);
+      await expect(save({ tasks: [{ ...task, start_pct: 60 }] })).rejects.toMatchObject({ key: 'error.endBeforeStart' });
+      await expect(save({ tasks: [{ ...task, is_milestone: true, milestone_type: 'party' }] })).rejects.toBeInstanceOf(ValidationError);
+      await expect(save({ criteria: [{ gate_code: 'G99', text: 'x', category: 'approval', mandatory: false }] })).rejects.toBeInstanceOf(ValidationError);
+      await expect(save({ criteria: [{ gate_code: c.criteria[0].gate_code, text: 'x', category: 'nope', mandatory: false }] })).rejects.toBeInstanceOf(ValidationError);
+      await expect(save({ workstreams: [{ name: 'A', kind: 'business' }, { name: 'a', kind: 'business' }] })).rejects.toMatchObject({ key: 'error.workstreamTwice' });
+      // A refused save changes nothing.
+      expect((await getTemplate(owner, lab, 'new_implementation')).tasks).toHaveLength(3);
+    });
+
+    it('starts new projects in that organisation from its own version', async () => {
+      made = await createProject(owner, lab, { ...base, name: 'Lab project', projectType: 'new_implementation' });
+      const scope = { orgId: lab, projectId: made };
+      const tasks = await listTasks(owner, lab, made);
+      expect(tasks.map((x) => x.name).sort()).toContain('Lab kick-off');
+      expect(tasks).toHaveLength(3);
+      expect(await count('SELECT count(*) AS n FROM project_workstream WHERE project_id = $1', [made])).toBe(3);
+      expect(await count(`SELECT count(*) AS n FROM gate_criterion c JOIN quality_gate g ON g.id = c.gate_id WHERE g.project_id = $1 AND c.text = 'Lab charter signed'`, [made])).toBe(1);
+      expect(await count('SELECT count(*) AS n FROM project_module WHERE project_id = $1 AND NOT enabled', [made])).toBeGreaterThan(0);
+      // The default runbook still knows which method the project follows.
+      expect(await generateRunbook(owner, scope)).toBe(15);
+      // An export names the built-in template, because the copy exists only here.
+      expect((await exportProject(owner, scope)).project.variant_key).toBe('sap_activate_new_implementation');
+      // A project in the first organisation is not affected.
+      expect((await listTasks(owner, orgId, projectId)).length).toBeGreaterThan(10);
+    });
+
+    it('lets the Custom type be given starter tasks', async () => {
+      const c = await content('custom');
+      expect(c.tasks).toEqual([]);
+      await saveTemplate(owner, lab, 'custom', { ...c, tasks: [{ phase_sort: 1, name: 'Agree the plan', is_milestone: false, milestone_type: null, start_pct: 10, end_pct: 90 }] });
+      const id = await createProject(owner, lab, { ...base, name: 'Lab custom', projectType: 'custom' });
+      expect((await listTasks(owner, lab, id)).map((x) => x.name)).toEqual(['Agree the plan']);
+    });
+
+    it('goes back to the built-in template without touching existing projects', async () => {
+      await expect(resetTemplate(people.viewer, lab, 'new_implementation')).rejects.toBeInstanceOf(PermissionError);
+      await resetTemplate(owner, lab, 'new_implementation');
+      const tpl = await getTemplate(owner, lab, 'new_implementation');
+      expect(tpl.customised).toBe(false);
+      expect(tpl.tasks.length).toBeGreaterThan(10);
+      expect(await count(`SELECT count(*) AS n FROM template_variant WHERE org_id = $1 AND key LIKE '%new_implementation'`, [lab])).toBe(0);
+      // The project made from the copy keeps its content and points at a template that still exists.
+      expect(await listTasks(owner, lab, made)).toHaveLength(3);
+      expect(await count(`SELECT count(*) AS n FROM project WHERE id = $1 AND variant_key = 'sap_activate_new_implementation'`, [made])).toBe(1);
+      // Resetting what is already built in does nothing.
+      await resetTemplate(owner, lab, 'new_implementation');
+      const fresh = await createProject(owner, lab, { ...base, name: 'Lab after reset', projectType: 'new_implementation' });
+      expect((await listTasks(owner, lab, fresh)).length).toBeGreaterThan(10);
     });
   });
 

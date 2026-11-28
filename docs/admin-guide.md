@@ -44,6 +44,29 @@ Tuffy without an audit entry.
   rate is left out of the totals and named.
 - **AI.** Off by default. See below.
 
+## Project templates
+
+A template is what a new project of a type starts with. **Administration → Project
+templates** lists the project types. Open one to change:
+
+- **Starter tasks and milestones**, per phase. Start and end are a share of the phase from
+  0 to 100, so the dates follow whatever dates a project is given. A milestone is one day.
+- **Gate criteria**, per quality gate.
+- **Workstreams.**
+- **Modules** that are switched on at the start.
+
+The phases and the quality gates themselves are fixed.
+
+What to know:
+
+- A change applies to projects created afterwards in your organisation. Existing projects
+  do not change, and other organisations on the same installation are not affected.
+- The first save makes your organisation its own copy of the template. **Go back to the
+  built-in template** throws the copy away; projects already made from it keep what they have.
+- The **Custom** type starts with no tasks until you add some.
+- Changing a template needs the right to manage organisation settings. Each save is in the
+  audit log.
+
 ## Project settings
 
 In a project, **Settings** holds the profile, the phases, the module switches and the

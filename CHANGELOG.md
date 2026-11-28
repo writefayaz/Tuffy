@@ -33,6 +33,7 @@ First public version. Not yet tagged as 1.0.
 - Project export and import between installations.
 - E-signature with one-time codes and a PDF certificate.
 - Excel and CSV import for test cases and cutover activities.
+- An administrator screen for changing project templates, per organisation.
 
 ### Known gaps
 

@@ -5,7 +5,6 @@ something, open an issue.
 
 ## Next
 
-- An administrator screen for editing the templates that new projects start from.
 - Uploaded document files in the project export.
 - Scope and Test Triage agents.
 - Charts for testing and data migration.

@@ -111,7 +111,12 @@ export async function generateRunbook(actor: Actor, scope: Scope): Promise<numbe
   return tx(async (db) => {
     await requirePermission(db, actor, 'cutover.edit', scope);
     if (await one(db, 'SELECT 1 FROM cutover_activity WHERE project_id = $1 LIMIT 1', [scope.projectId])) throw new ValidationError('error.runbookNotEmpty');
-    const project = await one<{ end_date: string; variant_key: string }>(db, 'SELECT end_date, variant_key FROM project WHERE id = $1', [scope.projectId]);
+    // The default runbook goes by the built-in template, also for a project made from an organisation's copy of it.
+    const project = await one<{ end_date: string; variant_key: string }>(
+      db,
+      'SELECT p.end_date, coalesce(v.base_key, v.key) AS variant_key FROM project p JOIN template_variant v ON v.key = p.variant_key WHERE p.id = $1',
+      [scope.projectId],
+    );
     const org = await one<{ short_code: string }>(db, 'SELECT short_code FROM organisation WHERE id = $1', [scope.orgId]);
     let previous: string | null = null;
     const plan = scheduleRunbook(runbookSteps(project!.variant_key), project!.end_date);
