@@ -257,3 +257,12 @@ table.report-table td { padding: 0.25rem 0.75rem 0.25rem 0; border: 0; }
 .bars-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bars-track { height: 0.75rem; border-radius: 0.25rem; background: var(--sapList_GroupHeaderBackground, #f5f6f7); overflow: hidden; }
 .bars-track span { display: block; height: 100%; background: var(--sapInformativeElementColor, #0070f2); }
+
+/* Agents: the AI accent appears only where an agent speaks */
+.ai-card { border-left: 3px solid var(--ai-accent, #5d36ff); }
+.ai > .h2 { color: var(--ai-accent, #5d36ff); }
+dl.proposal { margin: 0; display: grid; gap: 0.25rem; }
+dl.proposal > div { display: grid; grid-template-columns: 8rem 1fr; gap: 0.5rem; font-size: 0.875rem; }
+dl.proposal dt { color: var(--sapContent_LabelColor, #556b82); }
+dl.proposal dd { margin: 0; white-space: pre-wrap; }
+blockquote { margin: 0; padding-left: 0.75rem; border-left: 2px solid var(--sapList_BorderColor, #e5e5e5); }

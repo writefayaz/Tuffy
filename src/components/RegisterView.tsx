@@ -18,6 +18,7 @@ import {
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  acceptProposalAction,
   answerApprovalAction,
   completeActionsAction,
   convertRiskAction,
@@ -59,6 +60,8 @@ export interface RegisterProps {
   currency?: string;
   /** Leaves out the summary figures, for a register shown under the tab's main one. */
   hideTiles?: boolean;
+  /** Set when the new record comes from an agent's proposal: saving accepts that proposal. */
+  proposalId?: string;
   /** Values for a new record that opens as soon as the screen loads. */
   prefill?: Record<string, unknown>;
   /** For resources: the monthly allocations. */
@@ -808,7 +811,7 @@ function HeatRow({ p, open, cell, onCell }: { p: number; open: RecordRow[]; cell
   );
 }
 
-function RecordDialog({ scope, registerKey, lookups, can, meId, today, produced, versions, prefill, row, onClose }: RegisterProps & { row: RecordRow | null; onClose: () => void }) {
+function RecordDialog({ scope, registerKey, lookups, can, meId, today, produced, versions, prefill, proposalId, row, onClose }: RegisterProps & { row: RecordRow | null; onClose: () => void }) {
   const def = REGISTERS[registerKey];
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -932,7 +935,7 @@ function RecordDialog({ scope, registerKey, lookups, can, meId, today, produced,
           endContent={
             <>
               {editable ? (
-                <Button design="Emphasized" disabled={pending} onClick={() => run(() => saveRecordAction(scope, registerKey, row?.id ?? null, values), done)}>
+                <Button design="Emphasized" disabled={pending} onClick={() => run(() => (!row && proposalId ? acceptProposalAction(scope, proposalId, values) : saveRecordAction(scope, registerKey, row?.id ?? null, values)), done)}>
                   {t('app.save')}
                 </Button>
               ) : null}

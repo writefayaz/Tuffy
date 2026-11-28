@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { t } from '@/i18n';
 import * as accounts from '@/server/accounts';
+import * as agents from '@/server/agents';
 import type { Actor } from '@/server/actor';
 import { AppError } from '@/server/errors';
 import * as dashboards from '@/server/dashboards';
@@ -238,4 +239,30 @@ export async function addWidgetAction(scope: Scope, id: string, input: { title: 
 
 export async function removeWidgetAction(scope: Scope, id: string, widgetId: string) {
   return withActor((actor) => dashboards.removeWidget(actor, scope, id, widgetId));
+}
+
+// ---------------------------------------------------------------- agents
+
+export async function runRaidAgentAction(scope: Scope, notes: string) {
+  return withActor((actor) => agents.runRaidAgent(actor, scope, notes));
+}
+
+export async function runHealthAgentAction(scope: Scope) {
+  return withActor((actor) => agents.runHealthAgent(actor, scope));
+}
+
+export async function runReportAgentAction(scope: Scope, reportId: string) {
+  return withActor((actor) => agents.runReportAgent(actor, scope, reportId));
+}
+
+export async function applyReportDraftAction(scope: Scope, runId: string) {
+  return withActor((actor) => agents.useReportDraft(actor, scope, runId));
+}
+
+export async function acceptProposalAction(scope: Scope, id: string, edits?: Record<string, unknown>) {
+  return withActor((actor) => agents.acceptProposal(actor, scope, id, edits));
+}
+
+export async function rejectProposalAction(scope: Scope, id: string, reason?: string) {
+  return withActor((actor) => agents.rejectProposal(actor, scope, id, reason));
 }

@@ -54,6 +54,10 @@ method.
   currency, using exchange rates you enter by hand.
 - Dashboards built from templates (executive, RAID, testing, cutover, budget) with five
   kinds of widget. Reports and dashboards print to PDF from the browser.
+- Agents. Two work by rules and are always on: gate readiness and cutover slippage. Three
+  use AI and are off by default: one reads meeting notes and proposes risks, issues,
+  actions and decisions; one writes a health opinion; one drafts a status report. An AI
+  agent only proposes, and a person accepts, edits or rejects each proposal.
 - Risk-to-issue conversion, bulk completion of actions, and an approval flow for decisions.
 - Quality gates: update criteria, then pass, pass with conditions or fail. Passing moves
   the project to its next phase.
@@ -66,7 +70,7 @@ method.
 - "View as role", so an administrator can check what each role sees.
 - Light and dark mode.
 
-Not built yet: e-signature and AI agents. Their tabs are
+Not built yet: e-signature, single sign-on, project export and import, and email notifications. Their tabs are
 visible and marked as not built.
 
 ## Run it
@@ -89,6 +93,13 @@ NPM_CI_FLAGS="--maxsockets=3" docker compose up --build
 
 Uploaded documents are kept in the `tuffy-files` volume and everything else in the
 `tuffy-db` volume. Back up both.
+
+### AI agents (optional)
+
+AI is off unless you turn it on in two places: set `ANTHROPIC_API_KEY` in the server's
+environment, and switch AI on for the organisation under Administration, Settings. When
+an AI agent runs, the notes you paste or the project's figures are sent to the Claude API
+under your own key. Without the key, nothing is sent anywhere.
 
 Before real use, read [SECURITY.md](SECURITY.md): set a database password and serve
 Tuffy over https.

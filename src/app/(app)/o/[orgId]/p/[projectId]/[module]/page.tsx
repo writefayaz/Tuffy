@@ -6,6 +6,7 @@ import { formatDate, t } from '@/i18n';
 import { daysBetween, todayIso } from '@/lib/dates';
 import { REGISTER_BY_MODULE, REGISTERS, type RecordRow } from '@/lib/registers';
 import { testStats } from '@/lib/delivery';
+import { getProposal } from '@/server/agents';
 import { getForecast, listAllocations } from '@/server/money';
 import { orNotFound } from '@/server/page';
 import { listRecords } from '@/server/records';
@@ -101,6 +102,10 @@ export default async function ModulePage({
         : undefined;
       return <RegisterView {...props} prefill={prefill} />;
     }
+    // "Edit" on an agent's proposal arrives here: the form opens with what was proposed.
+    const proposalId = (await searchParams).proposal;
+    const proposal = typeof proposalId === 'string' ? await getProposal(actor, scope, proposalId) : null;
+    const editing = proposal && proposal.register_key === registerKey ? { prefill: proposal.field_values, proposalId: proposal.id } : {};
     // A tab may hold several registers, such as scenarios and their test cases.
     const more = await Promise.all(
       Object.values(REGISTERS)
@@ -109,7 +114,7 @@ export default async function ModulePage({
     );
     return (
       <div className="stack">
-        <RegisterView {...props} />
+        <RegisterView {...props} {...editing} />
         {more.map(({ enabled: on, ...extra }) =>
           on ? (
             <section key={extra.registerKey} className="section">

@@ -29,6 +29,8 @@ services:
       # Sign-in cookies need https. This is "false" so the first run works on
       # http://localhost. Remove the line once Tuffy is served over https.
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      # Optional: a Claude API key for the AI agents. Leave unset to keep AI off.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes:
       # Uploaded documents. Back this up together with the database.
       - tuffy-files:/data/storage

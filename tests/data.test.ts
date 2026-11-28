@@ -15,6 +15,8 @@ import path from 'node:path';
 import { addVersion, getVersionFile, listVersions } from '@/server/documents';
 import { revisedBudget } from '@/lib/rules';
 import { getForecast, listAllocations, loadForecast, setAllocation } from '@/server/money';
+import { acceptProposal, listProposals, listRuns, rejectProposal, runHealthAgent, runRaidAgent, runReportAgent, useReportDraft } from '@/server/agents';
+import { setModelForTests } from '@/server/ai';
 import { can } from '@/server/permissions';
 import { getPortfolio, setRate } from '@/server/portfolio';
 import { addWidget, createDashboard, getDashboard, listDashboards, removeWidget } from '@/server/dashboards';
@@ -1069,6 +1071,103 @@ suite('data layer', () => {
     const sam: Actor = { userId: (await pool().query(`SELECT id FROM app_user WHERE email = 'sam.stakeholder@example.test'`)).rows[0].id, name: 'Sam', email: 'sam.stakeholder@example.test' };
     expect((await getDashboard(sam, scope, money)).widgets.every((w) => w.data.kind === 'unavailable')).toBe(true);
     expect((await getDashboard(owner, scope, money)).widgets[1].data).toMatchObject({ kind: 'numbers', value: 39_200 });
+  });
+
+  describe('agents', () => {
+    const scope = () => ({ orgId, projectId });
+    const pm = () => people.project_manager;
+    const notes = 'Steering 14 June. The integration partner may lose two developers in July. Payroll interface failed in QA again. Anna to confirm the cutover window. We decided to keep the standard credit check.';
+    // A stand-in for Claude: it returns a fixed answer, so no test ever calls the API.
+    const raidAnswer = {
+      risks: [{ title: 'Integration partner may lose developers', category: 'resource', probability: 3, impact: 3, mitigation: '', quote: 'may lose two developers in July' }],
+      issues: [{ title: 'Payroll interface failed in QA', description: 'Failed again in QA.', severity: 'high', quote: 'Payroll interface failed in QA again' }],
+      actions: [{ description: 'Confirm the cutover window', due_date: '', quote: 'Anna to confirm the cutover window' }],
+      decisions: [{ title: 'Keep the standard credit check', description: 'No custom credit logic.', category: 'process_design', quote: 'We decided to keep the standard credit check' }],
+    };
+    let asked = 0;
+    const count = (table: string) => pool().query(`SELECT count(*) AS n FROM ${table} WHERE project_id = $1`, [projectId]).then((r) => Number(r.rows[0].n));
+
+    it('stays off until an administrator switches AI on and the server has credentials', async () => {
+      setModelForTests(async ({ schema }) => { asked += 1; return schema.parse(raidAnswer); });
+      delete process.env.ANTHROPIC_API_KEY;
+      delete process.env.ANTHROPIC_AUTH_TOKEN;
+      await expect(runRaidAgent(pm(), scope(), notes)).rejects.toMatchObject({ key: 'error.aiOff' });
+      await updateOrg(owner, orgId, { name: 'Test Works', aiEnabled: true });
+      await expect(runRaidAgent(pm(), scope(), notes)).rejects.toMatchObject({ key: 'error.aiNotConfigured' });
+      process.env.ANTHROPIC_API_KEY = 'test-placeholder-not-a-real-key';
+      await expect(runRaidAgent(people.viewer, scope(), notes)).rejects.toBeInstanceOf(PermissionError);
+      await expect(runRaidAgent(pm(), scope(), 'too short')).rejects.toMatchObject({ key: 'error.notesTooShort' });
+      expect(asked).toBe(0);
+    });
+
+    it('proposes records without writing any, and leaves out what is already recorded', async () => {
+      const before = { risk: await count('risk'), issue: await count('issue'), action: await count('action_item'), decision: await count('decision') };
+      // The decision already exists (from the approvals tests), so it must not be proposed again.
+      await saveRecord(owner, scope(), 'decision', null, { title: 'Keep the STANDARD credit check!', description: 'x', category: 'process_design' });
+      const result = await runRaidAgent(pm(), scope(), notes);
+      expect(result).toMatchObject({ proposed: 3, skipped: 1 });
+      expect(asked).toBe(1);
+      expect({ risk: await count('risk'), issue: await count('issue'), action: await count('action_item') }).toEqual({ risk: before.risk, issue: before.issue, action: before.action });
+      const inbox = await listProposals(people.viewer, scope());
+      expect(inbox.map((p) => p.register_key).sort()).toEqual(['action', 'issue', 'risk']);
+      expect(inbox.find((p) => p.register_key === 'risk')).toMatchObject({ agent: 'raid', source_quote: 'may lose two developers in July', field_values: { probability: 3, impact: 3 } });
+      // Running it again proposes nothing new: the first proposals are still waiting.
+      expect(await runRaidAgent(pm(), scope(), notes)).toMatchObject({ proposed: 0, skipped: 4 });
+    });
+
+    it('saves an accepted proposal through the same permission check as a record typed by hand', async () => {
+      const inbox = await listProposals(owner, scope());
+      const risk = inbox.find((p) => p.register_key === 'risk')!;
+      const action = inbox.find((p) => p.register_key === 'action')!;
+      const issue = inbox.find((p) => p.register_key === 'issue')!;
+      const risksBefore = await count('risk');
+      // A viewer cannot create risks by hand, so cannot accept one either. Nothing is saved.
+      await expect(acceptProposal(people.viewer, scope(), risk.id)).rejects.toBeInstanceOf(PermissionError);
+      await expect(rejectProposal(people.viewer, scope(), risk.id)).rejects.toBeInstanceOf(PermissionError);
+      expect(await count('risk')).toBe(risksBefore);
+      expect((await listProposals(owner, scope())).some((p) => p.id === risk.id)).toBe(true);
+
+      const riskId = await acceptProposal(pm(), scope(), risk.id);
+      const saved = (await listRecords(owner, scope(), 'risk')).find((r) => r.id === riskId)!;
+      expect(saved).toMatchObject({ title: 'Integration partner may lose developers', category: 'resource', probability: 3, status: 'open', created_by: pm().userId });
+      expect(saved.record_no).toMatch(/-RISK-\d+$/);
+      const log = await pool().query(`SELECT details FROM audit_log WHERE entity_id = $1 AND details->>'proposedBy' IS NOT NULL`, [riskId]);
+      expect(log.rows[0].details).toMatchObject({ proposedBy: 'raid agent', edited: false });
+      // Accepting twice is not possible.
+      await expect(acceptProposal(pm(), scope(), risk.id)).rejects.toBeInstanceOf(NotFoundError);
+
+      // An edited proposal still passes the register's own checks.
+      await expect(acceptProposal(pm(), scope(), action.id, { due_date: 'soon' })).rejects.toMatchObject({ key: 'error.fieldInvalid' });
+      const actionId = await acceptProposal(pm(), scope(), action.id, { due_date: '2027-07-01', priority: 'high' });
+      expect((await listRecords(owner, scope(), 'action')).find((a) => a.id === actionId)).toMatchObject({ due_date: '2027-07-01', priority: 'high', assignee_user_id: pm().userId });
+
+      await rejectProposal(pm(), scope(), issue.id, 'Already fixed');
+      expect(await listProposals(owner, scope())).toEqual([]);
+      expect((await listRecords(owner, scope(), 'issue')).some((i) => i.title === 'Payroll interface failed in QA')).toBe(false);
+    });
+
+    it('writes a health opinion and a report draft that change nothing until a person uses the draft', async () => {
+      setModelForTests(async ({ schema, user }) => {
+        const answer = user.startsWith('Period')
+          ? { commentary: 'Testing is behind.', achievements: 'Mock load 1 done.', planned_next: 'Start UAT.', decisions_needed: 'Approve the new go-live date.' }
+          : { rating: 'amber', summary: 'Two critical risks are open.', concerns: ['Critical risks'], warnings: [], next_steps: ['Assign owners'] };
+        return schema.parse(answer);
+      });
+      const healthBefore = (await getProject(owner, orgId, projectId)).health;
+      await runHealthAgent(pm(), scope());
+      expect((await getProject(owner, orgId, projectId)).health).toBe(healthBefore);
+      expect((await listRuns(owner, scope()))[0]).toMatchObject({ agent: 'health', result: { rating: 'amber' } });
+
+      const final = (await listReports(owner, scope()))[0];
+      await expect(runReportAgent(pm(), scope(), final.id)).rejects.toMatchObject({ key: 'error.reportFinal' });
+      const draftId = await generateReport(pm(), scope(), { reportType: 'weekly', periodStart: '2027-06-14', periodEnd: '2027-06-20' });
+      const runId = await runReportAgent(pm(), scope(), draftId);
+      expect((await listReports(pm(), scope())).find((r) => r.id === draftId)!.commentary).toBeNull();
+      await expect(useReportDraft(people.viewer, scope(), runId)).rejects.toBeInstanceOf(PermissionError);
+      await useReportDraft(pm(), scope(), runId);
+      expect((await listReports(pm(), scope())).find((r) => r.id === draftId)).toMatchObject({ commentary: 'Testing is behind.', decisions_needed: 'Approve the new go-live date.', status: 'draft' });
+      setModelForTests(null);
+    });
   });
 
   it('lists the audit log for an admin, newest first, with filters', async () => {
