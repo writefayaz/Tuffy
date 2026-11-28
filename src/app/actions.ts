@@ -9,6 +9,7 @@ import { AppError } from '@/server/errors';
 import * as dashboards from '@/server/dashboards';
 import * as delivery from '@/server/delivery';
 import * as money from '@/server/money';
+import * as notifications from '@/server/notifications';
 import * as orgs from '@/server/orgs';
 import * as planImport from '@/server/planImport';
 import * as portfolio from '@/server/portfolio';
@@ -270,4 +271,14 @@ export async function rejectProposalAction(scope: Scope, id: string, reason?: st
 
 export async function createSampleProjectAction(orgId: string) {
   return withActor((actor) => sample.createSampleProject(actor, orgId));
+}
+
+// ---------------------------------------------------------------- email
+
+export async function setMailPreferencesAction(input: { notifications: boolean; digest: boolean }) {
+  return withActor((actor) => notifications.setMailPreferences(actor, input));
+}
+
+export async function sendTestMailAction() {
+  return withActor((actor) => notifications.sendTestMail(actor));
 }

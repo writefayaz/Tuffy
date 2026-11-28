@@ -38,6 +38,14 @@ services:
       OIDC_AUTO_CREATE: ${OIDC_AUTO_CREATE:-false}
       OIDC_ALLOWED_DOMAINS: ${OIDC_ALLOWED_DOMAINS:-}
       OIDC_TRUST_EMAIL: ${OIDC_TRUST_EMAIL:-false}
+      # Optional: email notifications. See docs/email.md.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      DIGEST_HOUR: ${DIGEST_HOUR:-7}
+      TZ: ${TZ:-UTC}
       # Optional: a Claude API key for the AI agents. Leave unset to keep AI off.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes:

@@ -510,7 +510,9 @@
     "ssoDomain": "Your email address is not in a domain that may sign in here.",
     "ssoNoEmail": "The identity provider did not send an email address, so your account could not be found.",
     "ssoEmailUnverified": "The identity provider has not confirmed your email address, so your account could not be matched. Ask an administrator.",
-    "ssoNoAccount": "You have no account here yet. Ask an administrator of your organisation to add you, then sign in again."
+    "ssoNoAccount": "You have no account here yet. Ask an administrator of your organisation to add you, then sign in again.",
+    "mailNotConfigured": "This installation has no mail server set up.",
+    "mailFailed": "The test email could not be sent. The server log has the reason."
   },
   "field": {
     "record_no": "No.",
@@ -1413,5 +1415,36 @@
     "reportDrafts": "Status report drafts",
     "useDraft": "Use as the report's text",
     "draftUsed": "The draft was copied into {report}. Review it there before finalising."
+  },
+  "mail": {
+    "greeting": "Hello {name},",
+    "footer": "You get this email from Tuffy. Change what you are sent on the My work page: {url}",
+    "assignedSubject": "Assigned to you: {title}",
+    "assignedBody": "{by} gave you this {what} in {project}:\n\n{title}",
+    "kind_task": "task",
+    "kind_action": "action",
+    "kind_issue": "issue",
+    "kind_risk": "risk",
+    "kind_test_case": "test case",
+    "approvalRequestedSubject": "Your approval is needed: {title}",
+    "approvalRequestedBody": "{by} asks you to approve:\n\n{title}\n\nOpen it to approve, reject or ask for changes.",
+    "approvalAnsweredSubject": "{answer}: {title}",
+    "approvalAnsweredBody": "{by} answered your approval request.\n\n{title}\nAnswer: {answer}{comment}",
+    "answer_approved": "Approved",
+    "answer_rejected": "Rejected",
+    "answer_changes_requested": "Changes requested",
+    "comment": "\nComment: {text}",
+    "digestSubject": "Your Tuffy summary for {date}",
+    "digestIntro": "This is what is waiting for you.",
+    "dueSoon": "Due in the next 7 days",
+    "andMore": "and {n} more",
+    "testSubject": "Tuffy test email",
+    "testBody": "If you can read this, email from Tuffy is working.",
+    "settings": "Email settings",
+    "notSetUp": "This installation has no mail server set up, so no email is sent. Your choices are kept for when it is.",
+    "wantNotifications": "Email me when something is assigned to me or needs my approval",
+    "wantDigest": "Send me a summary each morning when something is waiting",
+    "sendTest": "Send me a test email",
+    "testSent": "Sent to {email}. Check your inbox."
   }
 }

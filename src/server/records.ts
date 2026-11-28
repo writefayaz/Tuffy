@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { t } from '@/i18n';
 import { isIsoDate, todayIso } from '@/lib/dates';
 import { stageFromDocument, wouldLoop } from '@/lib/rules';
 import { isRef, REGISTERS, type FieldDef, type Lookups, type RecordRow, type RegisterDef } from '@/lib/registers';
@@ -7,6 +8,7 @@ import { audit } from './audit';
 import { one, pool, rows, tx, type Db } from './db';
 import { NotFoundError, PermissionError, ValidationError } from './errors';
 import { requireAccess, type Access } from './permissions';
+import { notify } from './notifications';
 import { nextRecordId } from './projects';
 import { removeFiles } from './storage';
 
@@ -245,6 +247,23 @@ const HOOKS: Record<string, (ctx: HookContext) => Promise<void> | void> = {
   },
 };
 
+/** The field that names the person a record is given to, for registers that email that person. */
+const ASSIGNEE: Record<string, string> = { task: 'assignee_user_id', action: 'assignee_user_id', issue: 'assignee_user_id', risk: 'owner_user_id', test_case: 'tester_user_id' };
+
+/** Emails the person a record has just been given to, unless they gave it to themselves. */
+async function notifyAssignee(db: Db, actor: Actor, scope: Scope, d: RegisterDef, before: RecordRow | null, values: Values, label: string): Promise<void> {
+  const field = ASSIGNEE[d.key];
+  const assignee = field ? values[field] : null;
+  if (!assignee || assignee === actor.userId || assignee === before?.[field]) return;
+  const project = await one<{ name: string }>(db, 'SELECT name FROM project WHERE id = $1', [scope.projectId]);
+  await notify(db, {
+    userId: String(assignee),
+    kind: 'assigned',
+    vars: { what: t(`mail.kind_${d.key}`), title: label, project: project?.name ?? '', by: actor.name },
+    link: `/o/${scope.orgId}/p/${scope.projectId}/${d.module}`,
+  });
+}
+
 /** Rules that run after a record is saved, in the same transaction. */
 const AFTER: Record<string, (ctx: HookContext & { id: string }) => Promise<void>> = {
   // A specification document that changes status moves the WRICEF stage that points at it.
@@ -394,6 +413,7 @@ export async function saveRecord(actor: Actor, scope: Scope, registerKey: string
         label: recordNo ? `${recordNo} ${label}` : label,
       });
       await AFTER[d.key]?.({ db, actor, scope, access, before, values, id: row!.id });
+      await notifyAssignee(db, actor, scope, d, null, values, recordNo ? `${recordNo} ${label}` : label);
       return row!.id;
     }
 
@@ -415,6 +435,7 @@ export async function saveRecord(actor: Actor, scope: Scope, registerKey: string
       details: { changed },
     });
     await AFTER[d.key]?.({ db, actor, scope, access, before, values, id: before.id });
+    await notifyAssignee(db, actor, scope, d, before, values, before.record_no ? `${before.record_no} ${label}` : label);
     return before.id;
   });
 }

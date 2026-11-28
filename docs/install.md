@@ -48,6 +48,7 @@ Set these as environment variables, or in a `.env` file next to `docker-compose.
 | `ALLOW_SIGNUP` | `true` lets anyone create an account | `false` |
 | `COOKIE_SECURE` | Set to `true` once Tuffy is served over https | `false` |
 | `APP_URL`, `OIDC_*` | Single sign-on. See [sso.md](sso.md) | not set |
+| `SMTP_*`, `MAIL_FROM` | Email notifications. See [email.md](email.md) | not set |
 | `ANTHROPIC_API_KEY` | A Claude API key for the optional AI agents | not set |
 | `NPM_CI_FLAGS` | Extra options for the package download during the build | not set |
 

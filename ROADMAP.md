@@ -5,7 +5,6 @@ something, open an issue.
 
 ## Next
 
-- Email notifications and a daily digest, through any SMTP server.
 - Project export and import, to move a project between installations.
 - Excel import for test cases and cutover activities.
 

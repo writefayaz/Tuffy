@@ -60,6 +60,8 @@ method.
   agent only proposes, and a person accepts, edits or rejects each proposal.
 - Single sign-on with OpenID Connect, set up per installation for your own identity
   provider. Password sign-in stays available.
+- Email through any SMTP server: a message when something is assigned to you or needs
+  your approval, and a daily summary of what is waiting. Each person can switch it off.
 - Risk-to-issue conversion, bulk completion of actions, and an approval flow for decisions.
 - Quality gates: update criteria, then pass, pass with conditions or fail. Passing moves
   the project to its next phase.
@@ -72,7 +74,7 @@ method.
 - "View as role", so an administrator can check what each role sees.
 - Light and dark mode.
 
-Not built yet: e-signature, project export and import, and email notifications. Their tabs are
+Not built yet: e-signature, and project export and import. Their tabs are
 visible and marked as not built.
 
 ## Guides
@@ -81,6 +83,7 @@ visible and marked as not built.
 - [Administrator guide](docs/admin-guide.md)
 - [User guide, by role](docs/user-guide.md)
 - [Single sign-on](docs/sso.md)
+- [Email notifications](docs/email.md)
 - [Roadmap](ROADMAP.md) and [changelog](CHANGELOG.md)
 
 ## Run it

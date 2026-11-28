@@ -2,6 +2,8 @@ import Link from 'next/link';
 import { formatDate, t } from '@/i18n';
 import { fromDayNumber, toDayNumber } from '@/lib/dates';
 import { myWork, type WorkItem } from '@/server/delivery';
+import { MailPreferences } from '@/components/MailPreferences';
+import { getMailPreferences } from '@/server/notifications';
 import { getOrg } from '@/server/orgs';
 import { orNotFound } from '@/server/page';
 import { requireActor } from '@/server/session';
@@ -74,6 +76,7 @@ export default async function HomePage({ params }: { params: Promise<{ orgId: st
             </div>
           </section>
         ))}
+      <MailPreferences initial={await getMailPreferences(actor)} email={actor.email} />
     </div>
   );
 }

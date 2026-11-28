@@ -1,3 +1,4 @@
+import { t } from '@/i18n';
 import { todayIso } from '@/lib/dates';
 import { runbookSteps, scheduleRunbook } from '@/lib/delivery';
 import { REGISTERS } from '@/lib/registers';
@@ -6,6 +7,7 @@ import type { Actor } from './actor';
 import { audit } from './audit';
 import { one, pool, rows, tx } from './db';
 import { NotFoundError, PermissionError, ValidationError } from './errors';
+import { notify } from './notifications';
 import { ORG_WIDE_ROLES, requireAccess, requirePermission } from './permissions';
 import { nextRecordId } from './projects';
 import { loadRecord, type Scope } from './records';
@@ -192,6 +194,9 @@ export async function requestApproval(actor: Actor, scope: Scope, registerKey: A
       [id, approverUserId, actor.userId, flow.waiting],
     );
     await audit(db, actor, { ...scope, action: 'updated', entityType: registerKey, entityId: id, label: label(record), details: { approvalRequested: approverUserId } });
+    if (approverUserId !== actor.userId) {
+      await notify(db, { userId: approverUserId, kind: 'approvalRequested', vars: { title: label(record), by: actor.name }, link: `/o/${scope.orgId}/p/${scope.projectId}/${def.module}` });
+    }
   });
 }
 
@@ -237,6 +242,15 @@ export async function answerApproval(
       [id, outcome[0], outcome[1], comment?.trim() || null, actor.userId],
     );
     await audit(db, actor, { ...scope, action: 'updated', entityType: registerKey, entityId: id, label: label(record), details: { approval: outcome[0] } });
+    const requester = record.approval_requested_by as string | null;
+    if (requester && requester !== actor.userId) {
+      await notify(db, {
+        userId: requester,
+        kind: 'approvalAnswered',
+        vars: { title: label(record), by: actor.name, answer: t(`mail.answer_${outcome[0]}`), comment: comment?.trim() ? t('mail.comment', { text: comment.trim() }) : '' },
+        link: `/o/${scope.orgId}/p/${scope.projectId}/${def.module}`,
+      });
+    }
   });
 }
 

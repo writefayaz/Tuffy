@@ -28,10 +28,11 @@ First public version. Not yet tagged as 1.0.
   AI, off by default. An agent only proposes.
 - A sample programme that fills every module.
 - Single sign-on with OpenID Connect.
+- Email notifications and a daily summary through any SMTP server.
 
 ### Known gaps
 
-- No e-signature, project export and import, or email notifications.
+- No e-signature, or project export and import.
 - Single sign-on has been tested against a stand-in provider, not yet against a real one.
 - No Excel import for test cases and cutover activities.
 - Dashboards have five widget types and no present mode.
