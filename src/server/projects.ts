@@ -375,6 +375,8 @@ export interface ProjectView {
   health: Rag;
   access: Access;
   modules: { key: string; area: string; enabled: boolean; can_disable: boolean }[];
+  /** Null when there is no budget to measure against yet. */
+  budgetHealth: Rag | null;
 }
 
 async function loadTasks(db: Db, projectId: string): Promise<Task[]> {
@@ -389,6 +391,16 @@ async function loadTasks(db: Db, projectId: string): Promise<Task[]> {
 }
 
 /** Budget figures are removed for anyone without "see the budget". */
+/**
+ * Budget health for the overall rating. A project with no budget to measure against, or
+ * with nothing spent or planned yet, has no budget rating.
+ */
+async function budgetRating(db: Db, projectId: string): Promise<Rag | null> {
+  const { loadForecast } = await import('./money');
+  const f = await loadForecast(db, projectId);
+  return f.bac > 0 && f.eac > 0 ? f.health : null;
+}
+
 function hideBudget(project: Project, access: Access): Project {
   if (access.permissions.has('budget.view')) return project;
   return { ...project, budget: null, contingency: null, forecast_at_completion: null };
@@ -411,12 +423,14 @@ export async function getProject(actor: Actor, orgId: string, projectId: string)
     ),
   ]);
   const schedule = scheduleHealth(tasks, todayIso());
+  const budget = modules.some((m) => m.key === 'budget' && m.enabled) ? await budgetRating(db, projectId) : null;
   return {
     project: hideBudget(project, access),
     phases,
     currentPhaseIndex: phases.findIndex((p) => p.id === project.current_phase_id),
     schedule,
-    health: overallHealth(schedule.rating, project.health_override),
+    budgetHealth: budget,
+    health: overallHealth([schedule.rating, budget], project.health_override),
     access,
     modules,
   };
@@ -470,7 +484,7 @@ export async function listProjects(actor: Actor, orgId: string): Promise<Project
       code: p.code,
       status: p.status,
       project_type: p.project_type,
-      health: overallHealth(schedule.rating, p.health_override),
+      health: overallHealth([schedule.rating, await budgetRating(db, p.id)], p.health_override),
       phaseName: index >= 0 ? phases[index].name : null,
       phaseIndex: index,
       phaseCount: phases.length,

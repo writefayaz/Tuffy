@@ -62,6 +62,7 @@ export function scheduleHealth(tasks: HealthTask[], today: string): ScheduleHeal
 }
 
 /** Overall health is computed. A project manager may only make it worse, never better. */
-export function overallHealth(computed: Rag, override: Rag | null | undefined): Rag {
-  return worstOf(computed, override);
+/** The worst of the computed ratings and the project manager's own rating. The manager can only make it worse. */
+export function overallHealth(computed: Rag | (Rag | null | undefined)[], override: Rag | null | undefined): Rag {
+  return [computed, override].flat().reduce<Rag>((worst, r) => worstOf(worst, r), 'green');
 }

@@ -20,7 +20,9 @@ export type FieldType =
   | 'issue'
   | 'decision'
   | 'document'
-  | 'scope';
+  | 'scope'
+  | 'contract'
+  | 'change';
 
 export interface FieldDef {
   /** Also the database column. */
@@ -51,7 +53,11 @@ export interface RegisterDef {
     delete: string;
     /** Lets people edit records they own: the permission, and the fields that name an owner. */
     editOwn?: { permission: string; ownerFields: string[] };
+    /** Needed to see the register at all. Without it, membership of the project is enough. */
+    view?: string;
   };
+  /** Fields that are blanked, and cannot be changed, for people without this permission. */
+  secret?: { permission: string; fields: string[] };
   /** The field shown as the record's name. */
   title: string;
   groupBy: string;
@@ -72,6 +78,11 @@ export const DOC_TYPES = [
   'technical_spec', 'configuration_rationale', 'interface_design', 'technical_architecture', 'security_concept',
   'migration_strategy', 'data_mapping', 'test_strategy', 'test_plan', 'test_evidence', 'training_material',
   'cutover_plan', 'steering_pack', 'meeting_minutes', 'status_report', 'signoff_certificate', 'support_handover', 'other',
+] as const;
+
+export const BUDGET_CATEGORIES = [
+  'software_subscriptions', 'system_integrator_services', 'internal_staff', 'contractors', 'infrastructure_hosting',
+  'third_party_tools', 'data_migration', 'testing', 'training_and_change', 'travel_expenses', 'hypercare_support', 'contingency',
 ] as const;
 
 export const REGISTERS: Record<string, RegisterDef> = {
@@ -280,6 +291,7 @@ export const REGISTERS: Record<string, RegisterDef> = {
     recordType: 'CR',
     module: 'changes',
     perms: { create: 'change.create', edit: 'change.create', delete: 'change.approve' },
+    secret: { permission: 'budget.view', fields: ['budget_impact'] },
     title: 'title',
     groupBy: 'status',
     fields: [
@@ -436,12 +448,119 @@ export const REGISTERS: Record<string, RegisterDef> = {
       { key: 'target_date', type: 'date', inTable: true },
     ],
   },
+  budget_line: {
+    key: 'budget_line',
+    table: 'budget_line',
+    recordType: 'BL',
+    module: 'budget',
+    perms: { create: 'budget.edit', edit: 'budget.edit', delete: 'budget.edit', view: 'budget.view' },
+    title: 'description',
+    groupBy: 'category',
+    fields: [
+      { key: 'description', type: 'text', required: true, inTable: true, wide: true },
+      { key: 'category', type: 'select', required: true, options: BUDGET_CATEGORIES, inTable: true },
+      { key: 'planned_amount', type: 'decimal', required: true, min: 0, max: 1e12, inTable: true },
+      { key: 'workstream_id', type: 'workstream', inTable: true },
+      { key: 'notes', type: 'longtext', wide: true },
+    ],
+  },
+  cost: {
+    key: 'cost',
+    table: 'cost_entry',
+    recordType: 'COST',
+    module: 'costs',
+    perms: { create: 'cost.add', edit: 'budget.edit', delete: 'budget.edit', view: 'budget.view' },
+    title: 'description',
+    groupBy: 'category',
+    fields: [
+      { key: 'amount', type: 'decimal', required: true, min: -1e12, max: 1e12, inTable: true },
+      { key: 'cost_date', type: 'date', required: true, inTable: true },
+      { key: 'category', type: 'select', required: true, options: BUDGET_CATEGORIES, inTable: true },
+      { key: 'description', type: 'text', required: true, inTable: true, wide: true },
+      { key: 'booked_as', type: 'select', required: true, default: 'other', options: ['other', 'payroll', 'contractor'], inTable: true },
+      { key: 'contract_id', type: 'contract', showWhen: { field: 'booked_as', in: ['other'] } },
+      { key: 'budgeted', type: 'bool', default: 'true' },
+      { key: 'vendor', type: 'text', inTable: true },
+      { key: 'invoice_reference', type: 'text' },
+      { key: 'workstream_id', type: 'workstream' },
+      { key: 'change_request_id', type: 'change' },
+      { key: 'task_id', type: 'task' },
+      { key: 'approved_by_user_id', type: 'user' },
+      { key: 'notes', type: 'longtext', wide: true },
+    ],
+  },
+  resource: {
+    key: 'resource',
+    table: 'resource',
+    recordType: 'RES',
+    module: 'resources',
+    perms: { create: 'budget.edit', edit: 'budget.edit', delete: 'budget.edit' },
+    secret: { permission: 'budget.view', fields: ['annual_cost', 'day_rate'] },
+    title: 'name',
+    groupBy: 'kind',
+    fields: [
+      { key: 'name', type: 'text', required: true, inTable: true, wide: true },
+      { key: 'role_title', type: 'text', required: true, inTable: true },
+      { key: 'kind', type: 'select', required: true, default: 'payroll', options: ['payroll', 'contractor', 'contract_team'], inTable: true },
+      { key: 'status', type: 'select', required: true, default: 'active', inTable: true,
+        options: ['active', 'onboarding', 'on_leave', 'rolled_off'] },
+      { key: 'workstream_id', type: 'workstream', inTable: true },
+      { key: 'organisation', type: 'text' },
+      { key: 'email', type: 'text' },
+      { key: 'start_date', type: 'date', inTable: true },
+      { key: 'end_date', type: 'date', inTable: true },
+      { key: 'cost_category', type: 'select', options: BUDGET_CATEGORIES, showWhen: { field: 'kind', in: ['payroll', 'contractor'] } },
+      { key: 'annual_cost', type: 'decimal', min: 0, max: 1e10, showWhen: { field: 'kind', in: ['payroll'] } },
+      { key: 'day_rate', type: 'decimal', min: 0, max: 1e7, showWhen: { field: 'kind', in: ['payroll', 'contractor'] } },
+      { key: 'fte_pct', type: 'number', min: 1, max: 100, default: '100', showWhen: { field: 'kind', in: ['payroll'] } },
+      { key: 'planned_days', type: 'number', min: 0, max: 5000, showWhen: { field: 'kind', in: ['contractor'] } },
+      { key: 'agency', type: 'text', showWhen: { field: 'kind', in: ['contractor'] } },
+    ],
+  },
+  contract: {
+    key: 'contract',
+    table: 'contract',
+    recordType: 'CON',
+    module: 'contracts',
+    perms: { create: 'budget.edit', edit: 'budget.edit', delete: 'budget.edit', view: 'budget.view' },
+    title: 'vendor',
+    groupBy: 'status',
+    fields: [
+      { key: 'vendor', type: 'text', required: true, inTable: true, wide: true },
+      { key: 'contract_value', type: 'decimal', required: true, min: 0, max: 1e12, inTable: true },
+      { key: 'status', type: 'select', required: true, default: 'draft', options: ['draft', 'active', 'completed', 'terminated'], inTable: true },
+      { key: 'reference', type: 'text', inTable: true },
+      { key: 'budget_category', type: 'select', options: BUDGET_CATEGORIES, inTable: true },
+      { key: 'owner_user_id', type: 'user' },
+      { key: 'start_date', type: 'date' },
+      { key: 'end_date', type: 'date' },
+      { key: 'scope_text', type: 'longtext', wide: true },
+      { key: 'notes', type: 'longtext', wide: true },
+    ],
+  },
+  payment: {
+    key: 'payment',
+    table: 'payment_milestone',
+    recordType: 'PAY',
+    module: 'contracts',
+    perms: { create: 'budget.edit', edit: 'budget.edit', delete: 'budget.edit', view: 'budget.view' },
+    title: 'name',
+    groupBy: 'contract_id',
+    fields: [
+      { key: 'name', type: 'text', required: true, inTable: true, wide: true },
+      { key: 'contract_id', type: 'contract', required: true },
+      { key: 'amount', type: 'decimal', required: true, min: 0, max: 1e12, inTable: true },
+      { key: 'due_date', type: 'date', required: true, inTable: true },
+      { key: 'status', type: 'select', required: true, default: 'planned', options: ['planned', 'invoiced', 'paid'], inTable: true },
+      { key: 'paid_on', type: 'date', inTable: true, showWhen: { field: 'status', in: ['paid'] } },
+    ],
+  },
 };
 
 /** Which register a project module tab shows. */
-export const REGISTER_BY_MODULE: Record<string, string> = Object.fromEntries(
-  Object.values(REGISTERS).map((r) => [r.module, r.key]),
-);
+export const REGISTER_BY_MODULE: Record<string, string> = {};
+// Where two registers share a tab, the first one defined is the tab's main register.
+for (const r of Object.values(REGISTERS)) REGISTER_BY_MODULE[r.module] ??= r.key;
 
 export type RecordRow = Record<string, unknown> & { id: string; record_no: string | null };
 
@@ -456,9 +575,11 @@ export interface Lookups {
   decision: { id: string; name: string }[];
   document: { id: string; name: string }[];
   scope: { id: string; name: string }[];
+  contract: { id: string; name: string }[];
+  change: { id: string; name: string }[];
 }
 
-export const REF_TYPES = ['user', 'workstream', 'phase', 'task', 'meeting', 'risk', 'issue', 'decision', 'document', 'scope'] as const;
+export const REF_TYPES = ['user', 'workstream', 'phase', 'task', 'meeting', 'risk', 'issue', 'decision', 'document', 'scope', 'contract', 'change'] as const;
 export function isRef(type: FieldType): type is (typeof REF_TYPES)[number] {
   return (REF_TYPES as readonly string[]).includes(type);
 }

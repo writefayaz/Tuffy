@@ -28,11 +28,14 @@ export default async function ProjectLayout({
   const view = await orNotFound(getProject(await requireActor(), orgId, projectId));
   const base = `/o/${orgId}/p/${projectId}`;
 
+  // The budget, cost and contract tabs hold money, so they need the right to see the budget.
+  const MONEY_TABS = ['budget', 'costs', 'contracts'];
+  const seesMoney = view.access.permissions.has('budget.view');
   // Only modules that are switched on get a tab. An area with none disappears from the menu.
   const areas = AREAS.map(([area, icon]) => ({
     area,
     icon,
-    tabs: view.modules.filter((m) => m.area === area && m.enabled).map((m) => ({ href: `${base}/${m.key}`, text: t(`module.${m.key}`) })),
+    tabs: view.modules.filter((m) => m.area === area && m.enabled && (seesMoney || !MONEY_TABS.includes(m.key))).map((m) => ({ href: `${base}/${m.key}`, text: t(`module.${m.key}`) })),
   })).filter((a) => a.tabs.length > 0);
 
   const entries: NavEntry[] = [

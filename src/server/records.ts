@@ -45,6 +45,8 @@ const REF_SQL: Record<string, string> = {
   decision: 'SELECT 1 FROM decision WHERE id = $1 AND project_id = $2',
   document: 'SELECT 1 FROM document WHERE id = $1 AND project_id = $2',
   scope: 'SELECT 1 FROM scope_item WHERE id = $1 AND project_id = $2',
+  contract: 'SELECT 1 FROM contract WHERE id = $1 AND project_id = $2',
+  change: 'SELECT 1 FROM change_request WHERE id = $1 AND project_id = $2',
 };
 
 /** Says whether a referenced record exists and belongs to this project. */
@@ -163,6 +165,25 @@ const HOOKS: Record<string, (ctx: HookContext) => Promise<void> | void> = {
       if (status) values[`${stage}_status`] = status;
     }
   },
+  cost({ values }) {
+    // A cost has one home: booked against people, or an invoice for a contract, never both.
+    if (values.booked_as !== 'other') values.contract_id = null;
+  },
+  resource({ values }) {
+    if (values.start_date && values.end_date && (values.end_date as string) < (values.start_date as string)) throw new ValidationError('error.endBeforeStart');
+    if (values.kind === 'payroll' && values.annual_cost === null && values.day_rate === null) throw new ValidationError('error.payrollCostRequired');
+    if (values.kind === 'contractor' && values.day_rate === null) throw new ValidationError('error.dayRateRequired');
+    if (values.kind !== 'payroll') values.annual_cost = values.fte_pct = null;
+    if (values.kind !== 'contractor') values.planned_days = values.agency = null;
+    if (values.kind === 'contract_team') values.day_rate = values.cost_category = null;
+    if (values.kind === 'payroll') values.fte_pct ??= 100;
+  },
+  contract({ values }) {
+    if (values.start_date && values.end_date && (values.end_date as string) < (values.start_date as string)) throw new ValidationError('error.endBeforeStart');
+  },
+  payment({ values, before }) {
+    values.paid_on = values.status === 'paid' ? (values.paid_on ?? before?.paid_on ?? todayIso()) : null;
+  },
   async dependency({ db, values, before, scope }) {
     if (values.predecessor_id === values.successor_id) throw new ValidationError('error.dependencySelf');
     const links = (
@@ -235,10 +256,13 @@ export async function applyRules(ctx: HookContext, registerKey: string): Promise
 export async function listRecords(actor: Actor, scope: Scope, registerKey: string): Promise<RecordRow[]> {
   const d = def(registerKey);
   const access = await requireAccess(pool(), actor, scope);
+  if (d.perms.view && !access.permissions.has(d.perms.view)) throw new PermissionError(d.perms.view);
   const order = d.key === 'task' ? 'start_date, sort, created_at' : 'created_at DESC';
   const list = await rows<RecordRow>(pool(), `SELECT * FROM ${d.table} WHERE project_id = $1 ORDER BY ${order}`, [scope.projectId]);
-  // Money on a change request is budget information, hidden from roles that may not see the budget.
-  if (d.key === 'change' && !access.permissions.has('budget.view')) for (const row of list) row.budget_impact = null;
+  // Some fields, such as money, are blanked for roles that may not see them.
+  if (d.secret && !access.permissions.has(d.secret.permission)) {
+    for (const row of list) for (const field of d.secret.fields) row[field] = null;
+  }
   return list;
 }
 
@@ -248,7 +272,7 @@ export async function getLookups(actor: Actor, scope: Scope): Promise<Lookups> {
   await requireAccess(db, actor, scope);
   const p = [scope.projectId];
   const named = (sql: string, params: unknown[] = p) => rows<{ id: string; name: string }>(db, sql, params);
-  const [user, phase, workstream, task, meeting, risk, issue, decision, document, scopeItem] = await Promise.all([
+  const [user, phase, workstream, task, meeting, risk, issue, decision, document, scopeItem, contract, change] = await Promise.all([
     named('SELECT u.id, u.name FROM org_member m JOIN app_user u ON u.id = m.user_id WHERE m.org_id = $1 ORDER BY u.name', [scope.orgId]),
     named('SELECT id, name FROM phase WHERE project_id = $1 ORDER BY sort'),
     named('SELECT id, name FROM project_workstream WHERE project_id = $1 ORDER BY sort'),
@@ -259,8 +283,10 @@ export async function getLookups(actor: Actor, scope: Scope): Promise<Lookups> {
     named(`SELECT id, record_no || ' ' || title AS name FROM decision WHERE project_id = $1 ORDER BY created_at DESC`),
     named(`SELECT id, record_no || ' ' || title AS name FROM document WHERE project_id = $1 ORDER BY created_at DESC`),
     named(`SELECT id, record_no || ' ' || title AS name FROM scope_item WHERE project_id = $1 ORDER BY created_at DESC`),
+    named(`SELECT id, record_no || ' ' || vendor AS name FROM contract WHERE project_id = $1 ORDER BY created_at DESC`),
+    named(`SELECT id, record_no || ' ' || title AS name FROM change_request WHERE project_id = $1 ORDER BY created_at DESC`),
   ]);
-  return { user, phase, workstream, task, meeting, risk, issue, decision, document, scope: scopeItem };
+  return { user, phase, workstream, task, meeting, risk, issue, decision, document, scope: scopeItem, contract, change };
 }
 
 export async function loadRecord(db: Db, d: RegisterDef, scope: Scope, id: string): Promise<RecordRow> {
@@ -284,8 +310,10 @@ export async function saveRecord(actor: Actor, scope: Scope, registerKey: string
     const ownsIt = Boolean(before && own && access.permissions.has(own.permission) && own.ownerFields.some((f) => before[f] === actor.userId));
     if (!access.permissions.has(permission) && !ownsIt) throw new PermissionError(permission);
 
-    // Someone who cannot see the budget cannot change the money on a change request either.
-    if (d.key === 'change' && !access.permissions.has('budget.view')) input = { ...input, budget_impact: before?.budget_impact ?? null };
+    // Someone who cannot see a field cannot change it either: it keeps what it held.
+    if (d.secret && !access.permissions.has(d.secret.permission)) {
+      input = { ...input, ...Object.fromEntries(d.secret.fields.map((f) => [f, before?.[f] ?? null])) };
+    }
     const values = await checkValues(d, input, before, refCheckFor(db, scope));
     await HOOKS[d.key]?.({ db, actor, scope, access, before, values });
 

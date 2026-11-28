@@ -54,6 +54,10 @@ export interface RegisterProps {
   /** For documents: every stored file, newest first within a document. */
   versions?: { id: string; document_id: string; version: number; file_name: string; size_bytes: string; note: string | null; uploaded_at: string; uploader: string | null }[];
   currency?: string;
+  /** Values for a new record that opens as soon as the screen loads. */
+  prefill?: Record<string, unknown>;
+  /** For resources: the monthly allocations. */
+  allocations?: { resource_id: string; month: string; value: number }[];
   /** For meetings: the actions and decisions each meeting produced. */
   produced?: { meeting_id: string; label: string }[];
 }
@@ -81,6 +85,8 @@ function display(field: FieldDef, value: unknown, lookups: Lookups): string {
 function slipDays(row: RecordRow): number | null {
   return row.baseline_end ? daysBetween(String(row.baseline_end), String(row.end_date)) : null;
 }
+
+const money = (n: number) => n.toLocaleString('en-GB', { maximumFractionDigits: 0 });
 
 /** The summary figures above each register. */
 function cardsFor(key: string, rows: RecordRow[], today: string): [string, number | string][] {
@@ -193,6 +199,43 @@ function cardsFor(key: string, rows: RecordRow[], today: string): [string, numbe
         ['done', count((r) => s(r) === 'done')],
         ['overdue', count((r) => ['open', 'in_progress'].includes(s(r)) && Boolean(r.target_date) && String(r.target_date) < today)],
       ];
+    case 'budget_line':
+      return [
+        ['total', rows.length],
+        ['plannedTotal', money(rows.reduce((n, r) => n + Number(r.planned_amount), 0))],
+      ];
+    case 'cost': {
+      const month = today.slice(0, 7);
+      return [
+        ['total', rows.length],
+        ['costTotal', money(rows.reduce((n, r) => n + Number(r.amount), 0))],
+        ['costThisMonth', money(rows.filter((r) => String(r.cost_date).startsWith(month)).reduce((n, r) => n + Number(r.amount), 0))],
+        ['unbudgeted', count((r) => !r.budgeted)],
+      ];
+    }
+    case 'contract':
+      return [
+        ['activeContracts', count((r) => s(r) === 'active')],
+        ['contractValue', money(rows.filter((r) => s(r) !== 'draft').reduce((n, r) => n + Number(r.contract_value), 0))],
+      ];
+    case 'payment': {
+      const soon = new Date(Date.parse(today) + 30 * 86_400_000).toISOString().slice(0, 10);
+      const total = (f: (r: RecordRow) => boolean) => money(rows.filter(f).reduce((n, r) => n + Number(r.amount), 0));
+      return [
+        ['paid', total((r) => s(r) === 'paid')],
+        ['invoicedNotPaid', total((r) => s(r) === 'invoiced')],
+        ['dueIn30', count((r) => s(r) !== 'paid' && String(r.due_date) >= today && String(r.due_date) <= soon)],
+        ['overdueMilestones', count((r) => s(r) !== 'paid' && String(r.due_date) < today)],
+      ];
+    }
+    case 'resource': {
+      const soon = new Date(Date.parse(today) + 30 * 86_400_000).toISOString().slice(0, 10);
+      return [
+        ['activePeople', count((r) => s(r) === 'active')],
+        ['onboarding', count((r) => s(r) === 'onboarding')],
+        ['rollOffs', count((r) => s(r) !== 'rolled_off' && Boolean(r.end_date) && String(r.end_date) >= today && String(r.end_date) <= soon)],
+      ];
+    }
     default:
       return [['total', rows.length]];
   }
@@ -207,7 +250,7 @@ export function RegisterView(props: RegisterProps) {
   const [cell, setCell] = useState<{ p: number; i: number } | null>(null);
   const [view, setView] = useState<'table' | 'gantt' | 'board'>('table');
   const [selected, setSelected] = useState<string[]>([]);
-  const [open, setOpen] = useState<RecordRow | 'new' | null>(null);
+  const [open, setOpen] = useState<RecordRow | 'new' | null>(props.prefill && can.create ? 'new' : null);
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const { run, error, pending } = useAction();
@@ -267,7 +310,16 @@ export function RegisterView(props: RegisterProps) {
             ? [t('field.fit')]
             : registerKey === 'document'
               ? [t('field.version')]
-              : [];
+              : registerKey === 'contract'
+                ? [t('field.milestoneTotal')]
+                : [];
+  /** For a contract: what its payment milestones add up to. */
+  const milestoneTotal = (r: RecordRow) =>
+    (props.related ?? []).filter((p) => p.contract_id === r.id).reduce((n, p) => n + Number(p.amount), 0);
+  // This month's totals across the allocation grid.
+  const month = today.slice(0, 7);
+  const thisMonth = (props.allocations ?? []).filter((a) => a.month === month);
+  const kindOf = (id: string) => rows.find((r) => r.id === id);
   const taskById = useMemo(() => new Map((registerKey === 'dependency' ? (props.related ?? []) : []).map((x) => [x.id, x])), [registerKey, props.related]);
   /** For a dependency: how many days its dates break the rule by, and whether it crosses workstreams. */
   const fit = (r: RecordRow) => {
@@ -286,7 +338,13 @@ export function RegisterView(props: RegisterProps) {
           ['conflicts', rows.filter((r) => (fit(r)?.days ?? 0) > 0).length],
           ['crossWorkstream', rows.filter((r) => fit(r)?.cross).length],
         ]
-      : cardsFor(registerKey, rows, today);
+      : registerKey === 'resource'
+        ? [
+            ...cardsFor(registerKey, rows, today),
+            ['fteThisMonth', (thisMonth.filter((a) => kindOf(a.resource_id)?.kind === 'payroll').reduce((n, a) => n + (a.value / 100) * (Number(kindOf(a.resource_id)?.fte_pct ?? 100) / 100), 0)).toFixed(1)],
+            ['contractorDays', thisMonth.filter((a) => kindOf(a.resource_id)?.kind === 'contractor').reduce((n, a) => n + a.value, 0)],
+          ]
+        : cardsFor(registerKey, rows, today);
   const completable = (r: RecordRow) =>
     ['open', 'in_progress'].includes(String(r.status)) && (can.edit || (can.completeOwn && r.assignee_user_id === props.meId));
 
@@ -429,7 +487,7 @@ export function RegisterView(props: RegisterProps) {
                               display(c, r[c.key], lookups)
                             )}
                             {c.key === def.title && r.is_milestone ? <Tag design="Set2" colorScheme="6">{t('field.is_milestone')}</Tag> : null}
-                            {c.key === 'due_date' && isOverdue(r.due_date as string, String(r.status), today) ? (
+                            {c.key === 'due_date' && r.status !== 'paid' && isOverdue(r.due_date as string, String(r.status), today) ? (
                               <Tag design="Negative">{t('register.overdue')}</Tag>
                             ) : null}
                             {c.key === def.title && r.approval_status === 'pending' ? <Tag design="Critical">{t('register.pending')}</Tag> : null}
@@ -445,6 +503,12 @@ export function RegisterView(props: RegisterProps) {
                         {registerKey === 'build' ? (
                           <td className="nowrap">
                             <StageTag row={r} />
+                          </td>
+                        ) : null}
+                        {registerKey === 'contract' ? (
+                          <td className="nowrap">
+                            {money(milestoneTotal(r))}
+                            {Math.abs(milestoneTotal(r) - Number(r.contract_value)) > 0.005 ? <Tag design="Critical">{t('register.milestoneMismatch')}</Tag> : null}
                           </td>
                         ) : null}
                         {registerKey === 'document' ? (
@@ -604,7 +668,7 @@ function HeatRow({ p, open, cell, onCell }: { p: number; open: RecordRow[]; cell
   );
 }
 
-function RecordDialog({ scope, registerKey, lookups, can, meId, today, produced, versions, row, onClose }: RegisterProps & { row: RecordRow | null; onClose: () => void }) {
+function RecordDialog({ scope, registerKey, lookups, can, meId, today, produced, versions, prefill, row, onClose }: RegisterProps & { row: RecordRow | null; onClose: () => void }) {
   const def = REGISTERS[registerKey];
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -637,6 +701,8 @@ function RecordDialog({ scope, registerKey, lookups, can, meId, today, produced,
     for (const f of def.fields) init[f.key] = row ? (row[f.key] ?? '') : (f.default ?? '');
     if (!row && registerKey === 'issue') init.reported_by_user_id = meId;
     if (!row && registerKey === 'change') init.requested_by_user_id = meId;
+    if (!row && registerKey === 'cost') init.cost_date = today;
+    if (!row && prefill) Object.assign(init, prefill);
     if (!row && registerKey === 'task') init.start_date = init.end_date = today;
     return init;
   });
@@ -750,6 +816,12 @@ function RecordDialog({ scope, registerKey, lookups, can, meId, today, produced,
             <Button disabled={pending} onClick={() => run(() => completeActionsAction(scope, [row.id]), done)}>
               {t('register.complete')}
             </Button>
+          </div>
+        ) : null}
+
+        {registerKey === 'change' && row && ['approved', 'implemented'].includes(String(row.status)) && Number(row.budget_impact) > 0 ? (
+          <div>
+            <a href={`/o/${scope.orgId}/p/${scope.projectId}/costs?change=${row.id}`}>{t('register.recordCost')}</a>
           </div>
         ) : null}
 

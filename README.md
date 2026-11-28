@@ -33,6 +33,11 @@ method.
 - Project templates for a new implementation, a system conversion and an upgrade, each
   with its own starter plan and gate criteria. Conversions and upgrades add registers
   for conversion runs, simplification items and custom code.
+- Budget lines, a cost log, people with a monthly allocation grid, and fixed-fee
+  contracts with payment milestones.
+- A budget forecast: budget, actual, burn rate, forecast at completion and variance,
+  by month and by category, with the rows behind each figure. Each cost is counted once.
+  Budget health feeds the project's overall health.
 - Risk-to-issue conversion, bulk completion of actions, and an approval flow for decisions.
 - Quality gates: update criteria, then pass, pass with conditions or fail. Passing moves
   the project to its next phase.
@@ -46,7 +51,7 @@ method.
 - Light and dark mode.
 
 Not built yet: testing, cutover,
-data migration, training, budget, resources, e-signature, reporting and AI agents. Their tabs are
+data migration, training, e-signature, reporting and AI agents. Their tabs are
 visible and marked as not built.
 
 ## Run it
@@ -59,6 +64,16 @@ docker compose up --build
 
 Open http://localhost:3000 and create the first account. To use another port, set
 `TUFFY_PORT`, for example `TUFFY_PORT=8080 docker compose up --build`.
+
+If the build stops at `npm ci` with `ECONNRESET`, your network is dropping parallel
+downloads. Download fewer packages at a time:
+
+```bash
+NPM_CI_FLAGS="--maxsockets=3" docker compose up --build
+```
+
+Uploaded documents are kept in the `tuffy-files` volume and everything else in the
+`tuffy-db` volume. Back up both.
 
 Before real use, read [SECURITY.md](SECURITY.md): set a database password and serve
 Tuffy over https.

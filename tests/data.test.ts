@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { addVersion, getVersionFile, listVersions } from '@/server/documents';
 import { revisedBudget } from '@/lib/rules';
+import { getForecast, listAllocations, loadForecast, setAllocation } from '@/server/money';
 import { can } from '@/server/permissions';
 import { importPlan } from '@/server/planImport';
 import { deleteRecord, getLookups, listRecords, saveRecord } from '@/server/records';
@@ -142,7 +143,7 @@ suite('data layer', () => {
     it('seeds workstreams and switches on the modules of a new implementation', async () => {
       expect(await count('SELECT count(*) AS n FROM project_workstream WHERE project_id = $1', [projectId])).toBe(32);
       const view = await getProject(owner, orgId, projectId);
-      expect(view.modules).toHaveLength(27);
+      expect(view.modules).toHaveLength(29);
       // The registers for conversions and upgrades stay off on a new implementation.
       expect(view.modules.filter((m) => !m.enabled).map((m) => m.key).sort()).toEqual(['conversion_runs', 'custom_code', 'simplification_items']);
     });
@@ -752,6 +753,85 @@ suite('data layer', () => {
       const view = await getProject(owner, orgId, projectId);
       expect(view.phases[view.currentPhaseIndex].name).toBe('Explore');
       expect((await listGates(owner, orgId, projectId))[1].status).toBe('conditionally_passed');
+    });
+  });
+
+  describe('money and people', () => {
+    const scope = () => ({ orgId, projectId });
+    const pm = () => people.project_manager;
+    const find = async (register: string, id: string) => (await listRecords(owner, scope(), register)).find((x) => x.id === id)!;
+    // The forecast is worked out as if today were mid-June 2027, half way through the project.
+    const forecast = () => loadForecast(pool(), projectId, '2027-06-15');
+    let anna: string;
+    let sam: Actor;
+
+    it('keeps the budget, costs and contracts from roles that cannot see the budget', async () => {
+      const found = await pool().query(`SELECT id FROM app_user WHERE email = 'sam.stakeholder@example.test'`);
+      sam = { userId: found.rows[0].id, name: 'Sam Stakeholder', email: 'sam.stakeholder@example.test' };
+      for (const register of ['budget_line', 'cost', 'contract', 'payment']) {
+        await expect(listRecords(sam, scope(), register)).rejects.toBeInstanceOf(PermissionError);
+        expect(await listRecords(people.viewer, scope(), register)).toEqual([]);
+      }
+      await expect(getForecast(sam, scope())).rejects.toBeInstanceOf(PermissionError);
+      await expect(saveRecord(people.viewer, scope(), 'cost', null, { description: 'x', category: 'testing', amount: '1', cost_date: '2027-03-01' })).rejects.toBeInstanceOf(PermissionError);
+    });
+
+    it('starts from the project budget plus approved change, with no budget rating while nothing is spent', async () => {
+      const f = await forecast();
+      expect([f.bac, f.bacSource, f.approvedChange, f.eac]).toEqual([2_550_000, 'project', 50_000, 0]);
+      expect((await getProject(owner, orgId, projectId)).budgetHealth).toBeNull();
+    });
+
+    it('checks what a person costs, and hides the rates from roles that cannot see the budget', async () => {
+      const base = { name: 'Anna Lee', role_title: 'Finance lead' };
+      await expect(saveRecord(pm(), scope(), 'resource', null, { ...base, kind: 'payroll' })).rejects.toMatchObject({ key: 'error.payrollCostRequired' });
+      await expect(saveRecord(pm(), scope(), 'resource', null, { ...base, kind: 'contractor' })).rejects.toMatchObject({ key: 'error.dayRateRequired' });
+      anna = await saveRecord(pm(), scope(), 'resource', null, { ...base, kind: 'payroll', annual_cost: '120000', cost_category: 'internal_staff', planned_days: '5' });
+      expect(await find('resource', anna)).toMatchObject({ record_no: expect.stringMatching(/-RES-001$/), fte_pct: 100, planned_days: null, annual_cost: '120000.00' });
+      const seen = (await listRecords(sam, scope(), 'resource'))[0];
+      expect([seen.name, seen.annual_cost, seen.day_rate]).toEqual(['Anna Lee', null, null]);
+    });
+
+    it('fills the allocation grid one cell at a time', async () => {
+      for (const [month, value] of [['2027-04', 50], ['2027-05', 100], ['2027-06', 100], ['2027-07', 30]] as const) await setAllocation(pm(), scope(), anna, month, value);
+      await setAllocation(pm(), scope(), anna, '2027-07', 0);
+      expect((await listAllocations(people.viewer, scope())).map((a) => [a.month, a.value]).sort()).toEqual([['2027-04', 50], ['2027-05', 100], ['2027-06', 100]]);
+      await expect(setAllocation(pm(), scope(), anna, '2027-08', 250)).rejects.toMatchObject({ key: 'error.allocationInvalid' });
+      await expect(setAllocation(pm(), scope(), anna, '2027-13', 50)).rejects.toBeInstanceOf(ValidationError);
+      await expect(setAllocation(people.viewer, scope(), anna, '2027-08', 50)).rejects.toBeInstanceOf(PermissionError);
+      await expect(setAllocation(pm(), scope(), '00000000-0000-4000-8000-000000000000', '2027-08', 50)).rejects.toBeInstanceOf(NotFoundError);
+      const f = await forecast();
+      expect([f.actual, f.eac]).toEqual([15_000, 25_000]); // April 5,000 + May 10,000; then June 10,000
+    });
+
+    it('lets a booked payroll cost replace the planned month, and counts a contract through its milestones', async () => {
+      const cost = { description: 'May payroll', category: 'internal_staff', amount: '9200', cost_date: '2027-05-28', booked_as: 'payroll' };
+      const contractId = await saveRecord(pm(), scope(), 'contract', null, { vendor: 'Blue Partner', contract_value: '100000', status: 'active', budget_category: 'system_integrator_services' });
+      // Booked against payroll, so it cannot also be an invoice for the contract.
+      const costId = await saveRecord(pm(), scope(), 'cost', null, { ...cost, contract_id: contractId });
+      expect(await find('cost', costId)).toMatchObject({ record_no: expect.stringMatching(/-COST-001$/), contract_id: null, budgeted: true });
+      expect((await forecast()).actual).toBe(14_200); // April 5,000 + the booked 9,200
+
+      const pay = (name: string, amount: string, due_date: string, status: string) => saveRecord(pm(), scope(), 'payment', null, { name, amount, due_date, status, contract_id: contractId });
+      const paid = await pay('Design sign-off', '30000', '2027-02-28', 'paid');
+      await pay('Go-live', '50000', '2027-09-30', 'planned');
+      expect((await find('payment', paid)).paid_on).toBeTruthy();
+      await saveRecord(pm(), scope(), 'payment', paid, { ...(await find('payment', paid)), paid_on: '2027-03-10' });
+      // An invoice linked to the contract is not counted a second time.
+      await saveRecord(pm(), scope(), 'cost', null, { description: 'Blue Partner invoice 1', category: 'system_integrator_services', amount: '30000', cost_date: '2027-03-10', contract_id: contractId });
+      const f = await forecast();
+      expect([f.actual, f.eac]).toEqual([44_200, 104_200]); // 14,200 + 30,000 paid; then June 10,000 + 50,000 due
+      expect(f.health).toBe('green');
+    });
+
+    it('turns the project red when the forecast is more than 5% over its budget lines', async () => {
+      await saveRecord(pm(), scope(), 'budget_line', null, { description: 'Integrator', category: 'system_integrator_services', planned_amount: '40000' });
+      const f = await forecast();
+      expect([f.bac, f.bacSource]).toEqual([90_000, 'lines']); // 40,000 + approved change of 50,000
+      expect(f.categories.find((c) => c.category === 'system_integrator_services')).toMatchObject({ planned: 40_000, actual: 30_000, forecast: 80_000, variance: -40_000 });
+      const view = await getProject(owner, orgId, projectId);
+      expect([view.budgetHealth, view.health]).toEqual(['red', 'red']);
+      expect((await listProjects(owner, orgId)).find((p) => p.id === projectId)!.health).toBe('red');
     });
   });
 

@@ -16,7 +16,10 @@ services:
       retries: 20
 
   app:
-    build: .
+    build:
+      context: .
+      args:
+        NPM_CI_FLAGS: ${NPM_CI_FLAGS:-}
     depends_on:
       db:
         condition: service_healthy

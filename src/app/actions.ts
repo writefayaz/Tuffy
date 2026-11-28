@@ -6,6 +6,7 @@ import * as accounts from '@/server/accounts';
 import type { Actor } from '@/server/actor';
 import { AppError } from '@/server/errors';
 import * as delivery from '@/server/delivery';
+import * as money from '@/server/money';
 import * as orgs from '@/server/orgs';
 import * as planImport from '@/server/planImport';
 import * as projects from '@/server/projects';
@@ -184,4 +185,8 @@ export async function setBaselineAction(scope: Scope) {
 
 export async function importPlanAction(scope: Scope, input: planImport.PlanImportInput) {
   return withActor((actor) => planImport.importPlan(actor, scope, input));
+}
+
+export async function setAllocationAction(scope: Scope, resourceId: string, month: string, value: number) {
+  return withActor((actor) => money.setAllocation(actor, scope, resourceId, month, value));
 }

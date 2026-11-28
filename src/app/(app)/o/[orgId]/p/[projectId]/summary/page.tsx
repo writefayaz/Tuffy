@@ -1,7 +1,8 @@
 import { formatDate, formatMoney, t } from '@/i18n';
 import { daysBetween, todayIso } from '@/lib/dates';
 import { orNotFound } from '@/server/page';
-import { isOverdue, revisedBudget, riskLevel, riskScore } from '@/lib/rules';
+import { isOverdue, riskLevel, riskScore } from '@/lib/rules';
+import { getForecast } from '@/server/money';
 import { getProject, listGates, listTasks } from '@/server/projects';
 import { listRecords } from '@/server/records';
 import { requireActor } from '@/server/session';
@@ -17,15 +18,13 @@ export default async function SummaryPage({ params }: { params: Promise<{ orgId:
   const daysLeft = daysBetween(today, view.project.end_date);
   const scope = { orgId, projectId };
   const on = (key: string) => view.modules.some((m) => m.key === key && m.enabled);
-  const [risks, actions, issues, changes] = await Promise.all([
+  const [risks, actions, issues] = await Promise.all([
     on('risks') ? listRecords(actor, scope, 'risk') : [],
     on('actions') ? listRecords(actor, scope, 'action') : [],
     on('issues') ? listRecords(actor, scope, 'issue') : [],
-    on('changes') ? listRecords(actor, scope, 'change') : [],
   ]);
-  // The budget is hidden from roles that may not see it; then there is nothing to revise.
-  const budget = view.project.budget === null || view.project.budget === undefined ? null : Number(view.project.budget);
-  const revised = budget === null ? null : revisedBudget(budget, changes as unknown as { status: string; budget_impact: unknown }[]);
+  // Money is shown only to roles that may see the budget.
+  const forecast = on('budget') && view.access.permissions.has('budget.view') ? await getForecast(actor, scope) : null;
   const topRisks = risks
     .filter((r) => ['open', 'mitigating', 'escalated'].includes(String(r.status)))
     .map((r) => ({ id: r.id, title: `${r.record_no} ${r.title}`, score: riskScore(Number(r.probability), Number(r.impact)) }))
@@ -63,15 +62,15 @@ export default async function SummaryPage({ params }: { params: Promise<{ orgId:
             <div className="muted small">{t('summary.blockers', { n: openIssues.filter((i) => i.blocker).length })}</div>
           </div>
         ) : null}
-        {revised !== null && revised !== budget ? (
+        {forecast && forecast.bac > 0 ? (
           <div className="tile">
-            <h3>{t('summary.revisedBudget')}</h3>
-            <div className="figure">{formatMoney(revised, view.project.currency)}</div>
-            <div className="muted small">
-              {t('summary.revisedBudgetText', {
-                original: formatMoney(budget, view.project.currency),
-                change: formatMoney(revised - budget!, view.project.currency),
-              })}
+            <h3>{t('summary.budget')}</h3>
+            <div className="figure row">
+              <span className={`dot dot-${forecast.health}`} aria-hidden />
+              {t(`health.${forecast.health}`)}
+            </div>
+            <div className="small">
+              {t('summary.budgetText', { eac: formatMoney(forecast.eac, view.project.currency), bac: formatMoney(forecast.bac, view.project.currency) })}
             </div>
           </div>
         ) : null}

@@ -1,7 +1,10 @@
 FROM node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
+# Extra options for the package download, for example on a network that drops connections:
+#   NPM_CI_FLAGS="--maxsockets=3" docker compose up --build
+ARG NPM_CI_FLAGS=""
+RUN npm ci --no-audit --no-fund $NPM_CI_FLAGS
 
 FROM node:22-alpine AS build
 WORKDIR /app

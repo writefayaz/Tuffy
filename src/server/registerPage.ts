@@ -22,7 +22,7 @@ export async function loadRegister(actor: Actor, orgId: string, projectId: strin
     ].filter((p) => p.meeting_id);
   }
   // Dependencies are judged against task dates; the Gantt chart draws them as arrows.
-  const needsOther = registerKey === 'dependency' ? 'task' : registerKey === 'task' ? 'dependency' : null;
+  const needsOther = { dependency: 'task', task: 'dependency', contract: 'payment' }[registerKey] ?? null;
   const other = needsOther ? await listRecords(actor, scope, needsOther) : [];
   const versions = registerKey === 'document' ? await listVersions(actor, scope) : undefined;
   return {

@@ -1,9 +1,13 @@
 import { notFound } from 'next/navigation';
+import { AllocationGrid } from '@/components/AllocationGrid';
+import { ForecastPanel } from '@/components/ForecastPanel';
 import { RegisterView } from '@/components/RegisterView';
 import { formatDate, t } from '@/i18n';
 import { daysBetween, todayIso } from '@/lib/dates';
 import { REGISTER_BY_MODULE } from '@/lib/registers';
+import { getForecast, listAllocations } from '@/server/money';
 import { orNotFound } from '@/server/page';
+import { listRecords } from '@/server/records';
 import { getProject, listTasks } from '@/server/projects';
 import { loadRegister } from '@/server/registerPage';
 import { requireActor } from '@/server/session';
@@ -12,7 +16,13 @@ import { requireActor } from '@/server/session';
  * One page for every module tab. Registers share one screen; modules that are not built
  * yet say so. A module that is switched off is a 404.
  */
-export default async function ModulePage({ params }: { params: Promise<{ orgId: string; projectId: string; module: string }> }) {
+export default async function ModulePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ orgId: string; projectId: string; module: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { orgId, projectId, module } = await params;
   const actor = await requireActor();
 
@@ -20,6 +30,50 @@ export default async function ModulePage({ params }: { params: Promise<{ orgId: 
   if (registerKey) {
     const { enabled, ...props } = await orNotFound(loadRegister(actor, orgId, projectId, registerKey));
     if (!enabled) notFound();
+    const scope = { orgId, projectId };
+    if (module === 'budget') {
+      const forecast = await orNotFound(getForecast(actor, scope));
+      return (
+        <div className="stack">
+          <ForecastPanel forecast={forecast} currency={props.currency ?? 'USD'} />
+          <section className="section">
+            <h2>{t('budget.lines')}</h2>
+            <RegisterView {...props} />
+          </section>
+        </div>
+      );
+    }
+    if (module === 'contracts') {
+      const { enabled: paymentsOn, ...payments } = await orNotFound(loadRegister(actor, orgId, projectId, 'payment'));
+      if (!paymentsOn) notFound();
+      return (
+        <div className="stack">
+          <RegisterView {...props} />
+          <section className="section">
+            <h2>{t('contracts.payments')}</h2>
+            <RegisterView {...payments} />
+          </section>
+        </div>
+      );
+    }
+    if (module === 'resources') {
+      const allocations = await listAllocations(actor, scope);
+      return (
+        <div className="stack">
+          <RegisterView {...props} allocations={allocations} />
+          <AllocationGrid scope={scope} resources={props.rows} allocations={allocations} span={props.projectSpan!} today={props.today} canEdit={props.can.edit} />
+        </div>
+      );
+    }
+    if (module === 'costs') {
+      // "Record a cost" on an approved change request arrives here with the change to link.
+      const changeId = (await searchParams).change;
+      const change = typeof changeId === 'string' ? (await listRecords(actor, scope, 'change')).find((c) => c.id === changeId) : undefined;
+      const prefill = change
+        ? { description: t('costs.fromChange', { title: String(change.title) }).slice(0, 300), amount: change.budget_impact ?? '', change_request_id: change.id }
+        : undefined;
+      return <RegisterView {...props} prefill={prefill} />;
+    }
     return <RegisterView {...props} />;
   }
 
