@@ -17,6 +17,8 @@ import { revisedBudget } from '@/lib/rules';
 import { getForecast, listAllocations, loadForecast, setAllocation } from '@/server/money';
 import { acceptProposal, listProposals, listRuns, rejectProposal, runHealthAgent, runRaidAgent, runReportAgent, useReportDraft } from '@/server/agents';
 import { setModelForTests } from '@/server/ai';
+import { createSampleProject } from '@/server/sample';
+import { REGISTERS } from '@/lib/registers';
 import { can } from '@/server/permissions';
 import { getPortfolio, setRate } from '@/server/portfolio';
 import { addWidget, createDashboard, getDashboard, listDashboards, removeWidget } from '@/server/dashboards';
@@ -1170,12 +1172,30 @@ suite('data layer', () => {
     });
   });
 
+  it('creates a sample programme with something in every module', async () => {
+    await expect(createSampleProject(people.viewer, orgId)).rejects.toBeInstanceOf(PermissionError);
+    const id = await createSampleProject(owner, orgId);
+    const sample = { orgId, projectId: id };
+    const view = await getProject(owner, orgId, id);
+    expect(view.phases[view.currentPhaseIndex].name).toBe('Realize');
+    const off = ['conversion_run', 'simplification_item', 'custom_code_item', 'wave', 'service_level'];
+    for (const key of Object.keys(REGISTERS).filter((k) => !off.includes(k))) {
+      expect((await listRecords(owner, sample, key)).length, key).toBeGreaterThan(0);
+    }
+    const f = await loadForecast(pool(), id);
+    expect(f.bac).toBe(4_320_000); // 4,200,000 in budget lines plus the approved change of 120,000
+    expect(f.actual).toBeGreaterThan(0);
+    expect(await listReports(owner, sample)).toHaveLength(1);
+    expect(await listDashboards(owner, sample)).toHaveLength(1);
+    expect((await listAllocations(owner, sample)).length).toBe(16);
+  });
+
   it('lists the audit log for an admin, newest first, with filters', async () => {
     const all = await listAudit(owner, orgId, { limit: 1000 });
     expect(all.length).toBeGreaterThan(100);
     expect(all[0].id > all[1].id || Number(all[0].id) > Number(all[1].id)).toBe(true);
     const phases = await listAudit(owner, orgId, { entityType: 'phase', action: 'seeded' });
-    expect(phases).toHaveLength(42);
+    expect(phases).toHaveLength(48);
     expect(phases.every((r) => r.user_name === 'Olive Owner')).toBe(true);
   });
 });

@@ -1,0 +1,36 @@
+# Changelog
+
+All notable changes to Tuffy are listed here. The project follows
+[semantic versioning](https://semver.org/).
+
+## Unreleased
+
+First public version. Not yet tagged as 1.0.
+
+### Added
+
+- Organisations, accounts, 13 roles and a permission matrix enforced on every change,
+  with an audit log.
+- Project wizard with templates for a new implementation, system conversion, upgrade,
+  phased rollout and support contract.
+- Plan with read-only Gantt chart, baseline, milestones, dependencies, and import from
+  Excel, CSV and MS Project XML.
+- RAID registers with risk heat map, risk-to-issue conversion and approvals.
+- Quality gates, meetings and lessons learned.
+- Scope register, change requests, WRICEF registry with a stage board, and a document
+  register with file versions.
+- Budget lines, cost log, resources with a monthly allocation grid, fixed-fee contracts,
+  and a budget forecast.
+- Testing, cutover runbook with live variance, data migration and training.
+- Status reports with frozen snapshots, a portfolio view with manual exchange rates, and
+  dashboards.
+- Agents: gate readiness and cutover by rules; RAID, health and status report drafts by
+  AI, off by default. An agent only proposes.
+- A sample programme that fills every module.
+
+### Known gaps
+
+- No e-signature, single sign-on, project export and import, or email notifications.
+- No Excel import for test cases and cutover activities.
+- Dashboards have five widget types and no present mode.
+- One language (English); all text is in a translation file.

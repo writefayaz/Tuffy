@@ -71,7 +71,7 @@
     "title": "Projects",
     "new": "New project",
     "empty": "No projects yet",
-    "emptyText": "Create a project to seed its phases, quality gates and starter plan.",
+    "emptyText": "Create a project to seed its phases, quality gates and starter plan, or load the sample programme to look around first.",
     "emptyNoCreate": "You have not been added to a project yet.",
     "phaseOf": "Phase {i} of {n}",
     "complete": "{n}% complete",
@@ -79,7 +79,9 @@
     "inDays": "in {n} days",
     "today": "today",
     "budget": "Budget",
-    "goLive": "Ends {date}"
+    "goLive": "Ends {date}",
+    "sample": "Load a sample programme",
+    "sampleWorking": "Creating the sample…"
   },
   "health": {
     "green": "On track",
@@ -230,7 +232,7 @@
     "noRisks": "No open risks",
     "noOverdue": "No overdue actions",
     "openIssues": "Open issues",
-    "blockers": "{n} blockers",
+    "blockers": "Blockers: {n}",
     "revisedBudget": "Revised budget",
     "revisedBudgetText": "{original} plus approved change of {change}",
     "budget": "Budget",

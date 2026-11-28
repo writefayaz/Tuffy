@@ -6,6 +6,7 @@ import { orNotFound } from '@/server/page';
 import { listProjects } from '@/server/projects';
 import { requireActor } from '@/server/session';
 import { NewProjectButton } from './NewProjectButton';
+import { SampleButton } from './SampleButton';
 
 export default async function ProjectsPage({ params }: { params: Promise<{ orgId: string }> }) {
   const { orgId } = await params;
@@ -22,7 +23,12 @@ export default async function ProjectsPage({ params }: { params: Promise<{ orgId
           <h1 style={{ margin: 0, fontSize: '1.5rem' }}>{t('projects.title')}</h1>
           <p>{org.name}</p>
         </div>
-        {canCreate ? <NewProjectButton href={`/o/${orgId}/new-project`} /> : null}
+        {canCreate ? (
+          <div className="row">
+            <SampleButton orgId={orgId} />
+            <NewProjectButton href={`/o/${orgId}/new-project`} />
+          </div>
+        ) : null}
       </div>
 
       {projects.length === 0 ? (

@@ -13,6 +13,7 @@ import * as orgs from '@/server/orgs';
 import * as planImport from '@/server/planImport';
 import * as portfolio from '@/server/portfolio';
 import * as reports from '@/server/reports';
+import * as sample from '@/server/sample';
 import * as projects from '@/server/projects';
 import * as records from '@/server/records';
 import { clearSessionCookie, currentActor, sessionToken, setSessionCookie } from '@/server/session';
@@ -265,4 +266,8 @@ export async function acceptProposalAction(scope: Scope, id: string, edits?: Rec
 
 export async function rejectProposalAction(scope: Scope, id: string, reason?: string) {
   return withActor((actor) => agents.rejectProposal(actor, scope, id, reason));
+}
+
+export async function createSampleProjectAction(orgId: string) {
+  return withActor((actor) => sample.createSampleProject(actor, orgId));
 }

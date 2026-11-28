@@ -73,6 +73,13 @@ method.
 Not built yet: e-signature, single sign-on, project export and import, and email notifications. Their tabs are
 visible and marked as not built.
 
+## Guides
+
+- [Install](docs/install.md)
+- [Administrator guide](docs/admin-guide.md)
+- [User guide, by role](docs/user-guide.md)
+- [Roadmap](ROADMAP.md) and [changelog](CHANGELOG.md)
+
 ## Run it
 
 You need Docker.
