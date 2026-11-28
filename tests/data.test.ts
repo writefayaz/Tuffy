@@ -1,5 +1,6 @@
 // Integration tests against a real PostgreSQL database.
 // They wipe the database named by TEST_DATABASE_URL, so never point it at real data.
+import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { migrate } from '../scripts/migrate.mjs';
@@ -18,6 +19,7 @@ import { getForecast, listAllocations, loadForecast, setAllocation } from '@/ser
 import { acceptProposal, listProposals, listRuns, rejectProposal, runHealthAgent, runRaidAgent, runReportAgent, useReportDraft } from '@/server/agents';
 import { setModelForTests } from '@/server/ai';
 import { createSampleProject } from '@/server/sample';
+import { exportProject, importProject, type ProjectFile } from '@/server/transfer';
 import { REGISTERS } from '@/lib/registers';
 import { can } from '@/server/permissions';
 import { getPortfolio, setRate } from '@/server/portfolio';
@@ -1255,6 +1257,123 @@ suite('data layer', () => {
     expect(await listReports(owner, sample)).toHaveLength(1);
     expect(await listDashboards(owner, sample)).toHaveLength(1);
     expect((await listAllocations(owner, sample)).length).toBe(16);
+  });
+
+  describe('project export and import', () => {
+    let file: ProjectFile;
+    let sourceId: string;
+    let targetOrg: string;
+    const tableCount = async (table: string, id: string) => Number((await pool().query(`SELECT count(*) AS n FROM ${table} WHERE project_id = $1`, [id])).rows[0].n);
+
+    it('exports a project to one file, for people who manage it and may see its money', async () => {
+      sourceId = (await listProjects(owner, orgId)).find((p) => p.name.includes('(sample)'))!.id;
+      // Someone who is not on the project cannot see it at all; a member who only reads cannot export it.
+      await expect(exportProject(people.viewer, { orgId, projectId: sourceId })).rejects.toBeInstanceOf(NotFoundError);
+      await setProjectMember(owner, { orgId, projectId: sourceId }, people.viewer.userId, ['viewer']);
+      await expect(exportProject(people.viewer, { orgId, projectId: sourceId })).rejects.toBeInstanceOf(PermissionError);
+      file = JSON.parse(JSON.stringify(await exportProject(owner, { orgId, projectId: sourceId })));
+      expect(file).toMatchObject({ format: 'tuffy-project', version: 1, shortCode: 'TW' });
+      expect(Object.keys(file.tables)).toEqual(expect.arrayContaining(['task', 'risk', 'quality_gate', 'gate_criterion', 'resource_month', 'status_report', 'cost_entry', 'id_sequence']));
+      for (const left of ['audit_log', 'agent_run', 'project_member', 'document_version', 'app_user', 'session']) expect(file.tables[left]).toBeUndefined();
+      // People are named so they can be matched, but nothing secret about them is in the file.
+      expect(Object.values(file.people)[0]).toEqual({ name: 'Olive Owner', email: 'olive@example.test' });
+      expect(JSON.stringify(file)).not.toContain('password');
+    });
+
+    it('imports the file into another organisation as a new project with the same content', async () => {
+      targetOrg = await createOrg(owner, { name: 'Second Company', shortCode: 'SC' });
+      await expect(importProject(people.viewer, targetOrg, file)).rejects.toBeInstanceOf(NotFoundError);
+      const result = await importProject(owner, targetOrg, file);
+      const id = result.projectId;
+      expect(id).not.toBe(sourceId);
+      // Every table arrives whole.
+      for (const table of Object.keys(file.tables).filter((t) => !['gate_criterion', 'resource_month'].includes(t))) {
+        expect(await tableCount(table, id), table).toBe(await tableCount(table, sourceId) - (table === 'dashboard' ? 0 : 0));
+      }
+      const view = await getProject(owner, targetOrg, id);
+      const source = await getProject(owner, orgId, sourceId);
+      expect(view.project).toMatchObject({ name: source.project.name, budget: source.project.budget, start_date: source.project.start_date });
+      expect(view.phases[view.currentPhaseIndex].name).toBe('Realize');
+      expect((await listGates(owner, targetOrg, id)).map((g) => [g.code, g.status, g.criteria.length])).toEqual(
+        (await listGates(owner, orgId, sourceId)).map((g) => [g.code, g.status, g.criteria.length]),
+      );
+      // The money adds up the same, which means costs, people, months, contracts and change requests all arrived linked.
+      const [a, b] = [await loadForecast(pool(), sourceId, '2027-06-15'), await loadForecast(pool(), id, '2027-06-15')];
+      expect([b.bac, b.actual, b.eac, b.categories]).toEqual([a.bac, a.actual, a.eac, a.categories]);
+
+      const target = { orgId: targetOrg, projectId: id };
+      // Links between records follow the new ids.
+      const cases = await listRecords(owner, target, 'test_case');
+      const raised = cases.find((c) => c.issue_id)!;
+      expect((await listRecords(owner, target, 'issue')).some((i) => i.id === raised.issue_id)).toBe(true);
+      const cutover = await listRecords(owner, target, 'cutover');
+      expect(cutover[1].predecessor_id).toBe(cutover[0].id);
+      expect((await listRecords(owner, target, 'dependency')).length).toBe(3);
+      // Record numbers take the new organisation's short code, and numbering carries on.
+      expect((await listRecords(owner, target, 'risk')).every((r) => String(r.record_no).startsWith('SC-RISK-'))).toBe(true);
+      const next = await saveRecord(owner, target, 'risk', null, { title: 'Raised after the move' });
+      expect((await listRecords(owner, target, 'risk')).find((r) => r.id === next)!.record_no).toBe('SC-RISK-004');
+      // Documents arrive without their files; the importer runs the new project.
+      expect((await listRecords(owner, target, 'document')).every((d) => d.version === 0)).toBe(true);
+      expect(view.access.roles).toContain('admin');
+      expect(await count('SELECT count(*) AS n FROM project_member WHERE project_id = $1 AND user_id = $2', [id, owner.userId])).toBe(1);
+      // Nothing in the new project points back at the old one.
+      expect(await count(`SELECT count(*) AS n FROM task t WHERE t.project_id = $1 AND t.phase_id IN (SELECT id FROM phase WHERE project_id = $2)`, [id, sourceId])).toBe(0);
+    });
+
+    it('matches people by email in the target organisation and leaves the rest blank', async () => {
+      const edited: ProjectFile = JSON.parse(JSON.stringify(file));
+      const stranger = '00000000-0000-4000-8000-0000000000aa';
+      edited.people[stranger] = { name: 'Someone Elsewhere', email: 'nobody@elsewhere.test' };
+      edited.tables.risk[0].owner_user_id = stranger;
+      const result = await importProject(owner, targetOrg, edited);
+      expect(result.unmatchedPeople).toEqual(['Someone Elsewhere']);
+      const risks = await listRecords(owner, { orgId: targetOrg, projectId: result.projectId }, 'risk');
+      expect(risks.filter((r) => r.owner_user_id === null).length).toBeGreaterThanOrEqual(1);
+      expect(risks.some((r) => r.owner_user_id === owner.userId)).toBe(true);
+      // The project code was taken by the first import, so this one gets the next free code.
+      expect((await getProject(owner, targetOrg, result.projectId)).project.code).not.toBe(file.project.code);
+    });
+
+    it('treats the file as untrusted', async () => {
+      const copy = () => JSON.parse(JSON.stringify(file)) as ProjectFile;
+      await expect(importProject(owner, targetOrg, { hello: 'world' })).rejects.toMatchObject({ key: 'error.transferNotAFile' });
+      await expect(importProject(owner, targetOrg, { ...copy(), version: 99 })).rejects.toMatchObject({ key: 'error.transferVersion' });
+
+      // Tables and columns the file invents are ignored; it cannot reach other tables or other projects.
+      const sneaky = copy();
+      const usersBefore = await count('SELECT count(*) AS n FROM app_user');
+      (sneaky.tables as Record<string, unknown>).app_user = [{ id: randomUUID(), email: 'evil@example.test', name: 'Evil', password_hash: 'x' }];
+      (sneaky.tables as Record<string, unknown>)['task; DROP TABLE risk'] = [{ id: randomUUID() }];
+      sneaky.project.org_id = orgId;
+      sneaky.project.id = projectId;
+      sneaky.tables.task[0].project_id = projectId;
+      sneaky.tables.task[0]['name = name; --'] = 'x';
+      const tasksInVictim = await tableCount('task', projectId);
+      const result = await importProject(owner, targetOrg, sneaky);
+      expect(await count('SELECT count(*) AS n FROM app_user')).toBe(usersBefore);
+      expect(await tableCount('task', projectId)).toBe(tasksInVictim);
+      expect((await getProject(owner, targetOrg, result.projectId)).project.id).toBe(result.projectId);
+      expect(await tableCount('task', result.projectId)).toBe(file.tables.task.length);
+
+      // A link to a record that is not in the file is dropped, or the row is left out if it cannot stand without it.
+      const broken = copy();
+      broken.tables.task[0].phase_id = randomUUID();
+      broken.tables.gate_criterion[0].gate_id = randomUUID();
+      const partial = await importProject(owner, targetOrg, broken);
+      expect(await tableCount('task', partial.projectId)).toBe(file.tables.task.length);
+      expect(await count('SELECT count(*) AS n FROM gate_criterion c JOIN quality_gate g ON g.id = c.gate_id WHERE g.project_id = $1', [partial.projectId])).toBe(file.tables.gate_criterion.length - 1);
+
+      // A value the database refuses stops the whole import; nothing is half-created.
+      const projectsBefore = await count('SELECT count(*) AS n FROM project WHERE org_id = $1', [targetOrg]);
+      const damaged = copy();
+      damaged.tables.task[0].start_date = 'not a date';
+      await expect(importProject(owner, targetOrg, damaged)).rejects.toMatchObject({ key: 'error.transferDamaged' });
+      const invalid = copy();
+      invalid.tables.task[0].progress = 500;
+      await expect(importProject(owner, targetOrg, invalid)).rejects.toMatchObject({ key: 'error.transferDamaged' });
+      expect(await count('SELECT count(*) AS n FROM project WHERE org_id = $1', [targetOrg])).toBe(projectsBefore);
+    });
   });
 
   it('lists the audit log for an admin, newest first, with filters', async () => {

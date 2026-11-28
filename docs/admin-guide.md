@@ -59,6 +59,35 @@ An AI agent can only propose. Each proposal waits in the project's **Agents** ta
 person accepts, edits or rejects it, and accepting needs the same permission as creating
 that record by hand.
 
+## Moving a project to another installation
+
+**Export.** In the project, open **Settings**. At the bottom of **Profile**, choose
+**Download the export file**. You need to be able to edit the project and see its budget.
+
+**Import.** On the **Projects** page of the organisation that should receive it, choose
+**Import a project** and pick the file. You need to be able to create projects. The
+import always creates a new project; it never changes an existing one.
+
+What moves: the project's settings, phases, plan and dependencies, gates and criteria,
+every register (RAID, scope, change requests, WRICEF, documents, testing, cutover, data
+migration, training, budget, costs, resources, contracts), status reports and shared
+dashboards.
+
+What does not move:
+
+- **Uploaded document files.** The document records arrive with no files; add them again.
+- **The audit log**, agent runs and proposals, and private dashboards.
+- **The project team.** The person importing becomes the project's manager.
+
+People are matched by email address to members of the receiving organisation. A record
+that pointed at someone who is not a member arrives with nobody assigned.
+
+Record numbers take the receiving organisation's short code, and numbering carries on
+from where it stopped. If the project's code is already used, the next free code is given.
+
+The export file holds budget figures and the names and email addresses of the people the
+records mention. Treat it as you would the project itself.
+
 ## Backups
 
 Back up the database and the uploaded files together. With Docker Compose these are the

@@ -62,6 +62,7 @@ method.
   provider. Password sign-in stays available.
 - Email through any SMTP server: a message when something is assigned to you or needs
   your approval, and a daily summary of what is waiting. Each person can switch it off.
+- Project export and import, to move a project between installations as one file.
 - Risk-to-issue conversion, bulk completion of actions, and an approval flow for decisions.
 - Quality gates: tailor each gate's criteria, mark them met, then pass, pass with
   conditions or fail. Passing moves
@@ -75,7 +76,7 @@ method.
 - "View as role", so an administrator can check what each role sees.
 - Light and dark mode.
 
-Not built yet: e-signature, and project export and import. Their tabs are
+Not built yet: e-signature. Their tabs are
 visible and marked as not built.
 
 ## Guides

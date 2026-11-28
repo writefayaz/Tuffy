@@ -5,6 +5,7 @@ import { getOrg } from '@/server/orgs';
 import { orNotFound } from '@/server/page';
 import { listProjects } from '@/server/projects';
 import { requireActor } from '@/server/session';
+import { ImportProjectButton } from './ImportProjectButton';
 import { NewProjectButton } from './NewProjectButton';
 import { SampleButton } from './SampleButton';
 
@@ -25,6 +26,7 @@ export default async function ProjectsPage({ params }: { params: Promise<{ orgId
         </div>
         {canCreate ? (
           <div className="row">
+            <ImportProjectButton orgId={orgId} />
             <SampleButton orgId={orgId} />
             <NewProjectButton href={`/o/${orgId}/new-project`} />
           </div>

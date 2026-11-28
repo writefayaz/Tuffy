@@ -30,10 +30,11 @@ First public version. Not yet tagged as 1.0.
 - Single sign-on with OpenID Connect.
 - Email notifications and a daily summary through any SMTP server.
 - Gate criteria can be added, reworded, reordered and removed per project.
+- Project export and import between installations.
 
 ### Known gaps
 
-- No e-signature, or project export and import.
+- No e-signature. A project export does not include uploaded document files.
 - Single sign-on has been tested against a stand-in provider, not yet against a real one.
 - No Excel import for test cases and cutover activities.
 - Dashboards have five widget types and no present mode.

@@ -5,7 +5,6 @@ something, open an issue.
 
 ## Next
 
-- Project export and import, to move a project between installations.
 - Excel import for test cases and cutover activities.
 
 ## Later

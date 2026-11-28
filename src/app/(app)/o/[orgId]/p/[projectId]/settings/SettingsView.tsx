@@ -210,6 +210,13 @@ function Profile({ scope, project, canEdit, canBudget, seesBudget }: Props) {
           </Button>
         </div>
       ) : null}
+      {canEdit && seesBudget ? (
+        <div className="tile section">
+          <h3>{t('settings.export')}</h3>
+          <p className="small muted">{t('settings.exportHint')}</p>
+          <a href={`/api/orgs/${scope.orgId}/projects/${scope.projectId}/export`}>{t('settings.exportLink')}</a>
+        </div>
+      ) : null}
     </div>
   );
 }

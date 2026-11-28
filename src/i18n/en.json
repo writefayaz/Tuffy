@@ -82,7 +82,9 @@
     "budget": "Budget",
     "goLive": "Ends {date}",
     "sample": "Load a sample programme",
-    "sampleWorking": "Creating the sample…"
+    "sampleWorking": "Creating the sample…",
+    "import": "Import a project",
+    "importWorking": "Importing…"
   },
   "health": {
     "green": "On track",
@@ -237,7 +239,8 @@
     "revisedBudget": "Revised budget",
     "revisedBudgetText": "{original} plus approved change of {change}",
     "budget": "Budget",
-    "budgetText": "Forecast {eac} against a budget of {bac}"
+    "budgetText": "Forecast {eac} against a budget of {bac}",
+    "importedNote": "The project was imported. People named in the file who are not members of this organisation: {n}. Records that pointed at them now have nobody assigned; add those people to the team and assign them again."
   },
   "plan": {
     "task": "Task",
@@ -312,7 +315,10 @@
     "roles": "Roles on this project",
     "addPerson": "Add a person",
     "noCandidates": "Everyone in the organisation is already on this project.",
-    "editRoles": "Change roles"
+    "editRoles": "Change roles",
+    "export": "Export this project",
+    "exportHint": "Downloads everything in this project as one file, to import into another Tuffy installation. The file holds budget figures and the names and email addresses of people the records mention. Uploaded document files and the audit log are not included.",
+    "exportLink": "Download the export file"
   },
   "admin": {
     "title": "Administration",
@@ -519,7 +525,11 @@
     "ssoNoAccount": "You have no account here yet. Ask an administrator of your organisation to add you, then sign in again.",
     "mailNotConfigured": "This installation has no mail server set up.",
     "mailFailed": "The test email could not be sent. The server log has the reason.",
-    "gatePassed": "This gate has passed. Its criteria are a record of that decision and can no longer be changed."
+    "gatePassed": "This gate has passed. Its criteria are a record of that decision and can no longer be changed.",
+    "transferNotAFile": "This is not a Tuffy project export file.",
+    "transferVersion": "This export file was made by a different version of Tuffy and cannot be read here.",
+    "transferTooBig": "The export file is too big to import.",
+    "transferDamaged": "The export file is damaged or was changed by hand, so nothing was imported."
   },
   "field": {
     "record_no": "No.",

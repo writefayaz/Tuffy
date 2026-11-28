@@ -133,7 +133,7 @@ export async function getWizardInfo(actor: Actor, orgId: string) {
   };
 }
 
-async function nextProjectCode(db: Db, orgId: string, shortCode: string): Promise<string> {
+export async function nextProjectCode(db: Db, orgId: string, shortCode: string): Promise<string> {
   const row = await one<{ n: string }>(db, 'SELECT count(*) AS n FROM project WHERE org_id = $1', [orgId]);
   let n = Number(row!.n) + 1;
   for (;;) {

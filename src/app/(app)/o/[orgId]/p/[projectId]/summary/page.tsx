@@ -7,8 +7,16 @@ import { getProject, listGates, listTasks } from '@/server/projects';
 import { listRecords } from '@/server/records';
 import { requireActor } from '@/server/session';
 
-export default async function SummaryPage({ params }: { params: Promise<{ orgId: string; projectId: string }> }) {
+export default async function SummaryPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ orgId: string; projectId: string }>;
+  searchParams: Promise<{ unmatched?: string }>;
+}) {
   const { orgId, projectId } = await params;
+  // Set when the project has just been imported and some people in the file had no account here.
+  const unmatched = Number((await searchParams).unmatched) || 0;
   const actor = await requireActor();
   const view = await orNotFound(getProject(actor, orgId, projectId));
   const [tasks, gates] = await Promise.all([listTasks(actor, orgId, projectId), listGates(actor, orgId, projectId)]);
@@ -35,6 +43,7 @@ export default async function SummaryPage({ params }: { params: Promise<{ orgId:
 
   return (
     <>
+      {unmatched > 0 ? <div className="tile small" style={{ marginBottom: '1rem' }}>{t('summary.importedNote', { n: unmatched })}</div> : null}
       <div className="grid grid-tiles">
         <div className="tile">
           <h3>{t('summary.schedule')}</h3>
