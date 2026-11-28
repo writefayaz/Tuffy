@@ -1,0 +1,41 @@
+# Tuffy on a server that already has a web server (Caddy) in front.
+# The image is built elsewhere and loaded with "docker load"; nothing is built here.
+# The app listens on this machine only (127.0.0.1); the web server passes requests to it.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tuffy
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: tuffy
+    volumes:
+      - tuffy-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U tuffy -d tuffy']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    image: ${TUFFY_IMAGE:-tuffy:demo}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://tuffy:${POSTGRES_PASSWORD}@db:5432/tuffy
+    volumes:
+      - tuffy-files:/data/storage
+    ports:
+      - '127.0.0.1:${TUFFY_PORT:-3100}:3000'
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3000/api/health']
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  tuffy-db:
+  tuffy-files:
