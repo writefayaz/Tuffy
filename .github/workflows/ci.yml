@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tuffy
+          POSTGRES_PASSWORD: tuffy
+          POSTGRES_DB: tuffy_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U tuffy -d tuffy_test"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://tuffy:tuffy@localhost:5432/tuffy_test
+      DATABASE_URL: postgres://tuffy:tuffy@localhost:5432/tuffy_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  dco:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Every commit is signed off
+        run: |
+          missing=$(git log --no-merges --format='%H %s' "origin/${{ github.base_ref }}..HEAD" \
+            --invert-grep --grep='^Signed-off-by: ' || true)
+          if [ -n "$missing" ]; then
+            echo "These commits have no Signed-off-by line (use: git commit -s):"
+            echo "$missing"
+            exit 1
+          fi
