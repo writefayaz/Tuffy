@@ -110,6 +110,24 @@ suite('data layer', () => {
       await expect(signIn('olive@example.test', 'wrong-password')).rejects.toMatchObject({ key: 'error.signInFailed' });
       await expect(signIn('nobody@example.test', PASSWORD)).rejects.toMatchObject({ key: 'error.signInFailed' });
     });
+    it('refuses further sign-ins after too many failures, for known and unknown emails alike', async () => {
+      const db = (await import('@/server/db')).pool();
+      const { SIGN_IN_MAX_FAILURES } = await import('@/server/accounts');
+      for (const email of ['olive@example.test', 'guess@example.test']) {
+        await db.query('DELETE FROM sign_in_attempt WHERE email = $1', [email]);
+        for (let i = 0; i < SIGN_IN_MAX_FAILURES; i += 1) {
+          await expect(signIn(email, 'wrong-password')).rejects.toMatchObject({ key: 'error.signInFailed', status: 401 });
+        }
+        await expect(signIn(email, 'wrong-password')).rejects.toMatchObject({ key: 'error.signInLocked', status: 429 });
+      }
+      // While locked, even the right password is refused, and the capitalisation makes no difference.
+      await expect(signIn('Olive@Example.test', PASSWORD)).rejects.toMatchObject({ key: 'error.signInLocked' });
+      // Once the failures are older than the window, sign-in works again and clears the count.
+      await db.query(`UPDATE sign_in_attempt SET attempted_at = now() - interval '16 minutes' WHERE email = 'olive@example.test'`);
+      await signIn('olive@example.test', PASSWORD);
+      const left = await db.query(`SELECT 1 FROM sign_in_attempt WHERE email = 'olive@example.test'`);
+      expect(left.rowCount).toBe(0);
+    });
     it('rejects short passwords and duplicate emails', async () => {
       await expect(
         addMember(owner, orgId, { name: 'Short', email: 'short@example.test', role: 'viewer', password: 'short' }),

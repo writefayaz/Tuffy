@@ -64,16 +64,38 @@ export async function createSession(db: Db, userId: string): Promise<string> {
   return token;
 }
 
-/** Returns a session token, or throws the same error for a wrong email and a wrong password. */
+/** After this many failed sign-ins for one email inside the window, further tries are refused. */
+export const SIGN_IN_MAX_FAILURES = 5;
+export const SIGN_IN_WINDOW_MINUTES = 15;
+
+/**
+ * Returns a session token, or throws the same error for a wrong email and a wrong password.
+ * Failures are counted per email, for unknown emails too, so neither the error nor the
+ * lock tells anyone whether an account exists.
+ */
 export async function signIn(email: string, password: string): Promise<string> {
+  const address = normaliseEmail(email ?? '').slice(0, 320);
+  const recent = await one<{ n: string }>(
+    pool(),
+    `SELECT count(*) AS n FROM sign_in_attempt WHERE email = $1 AND attempted_at > now() - make_interval(mins => $2)`,
+    [address, SIGN_IN_WINDOW_MINUTES],
+  );
+  if (Number(recent?.n ?? 0) >= SIGN_IN_MAX_FAILURES) {
+    throw new AppError('error.signInLocked', 429, { n: SIGN_IN_WINDOW_MINUTES });
+  }
   const user = await one<{ id: string; password_hash: string; disabled: boolean }>(
     pool(),
     'SELECT id, password_hash, disabled FROM app_user WHERE lower(email) = $1',
-    [normaliseEmail(email ?? '')],
+    [address],
   );
   const ok = user ? await verifyPassword(password ?? '', user.password_hash) : false;
-  if (!user || !ok || user.disabled) throw new AppError('error.signInFailed', 401);
+  if (!user || !ok || user.disabled) {
+    await pool().query(`DELETE FROM sign_in_attempt WHERE attempted_at < now() - interval '1 day'`);
+    await pool().query('INSERT INTO sign_in_attempt (email) VALUES ($1)', [address]);
+    throw new AppError('error.signInFailed', 401);
+  }
   return tx(async (db) => {
+    await db.query('DELETE FROM sign_in_attempt WHERE email = $1', [address]);
     await db.query('DELETE FROM session WHERE expires_at < now()');
     await audit(db, { userId: user.id }, { orgId: null, action: 'login', entityType: 'user', entityId: user.id });
     return createSession(db, user.id);

@@ -18,6 +18,11 @@ Tuffy is in early development. Only the latest release receives security fixes.
 - Change the database password in `docker-compose.yml` before real use.
 - Leave `ALLOW_SIGNUP` off unless you want anyone who can reach the site to register.
 - Passwords are stored as scrypt hashes. Sessions are random tokens stored as hashes.
+- After 5 failed password sign-ins for one email within 15 minutes, further tries for that
+  email are refused until the 15 minutes have passed. The limit is per email, not per
+  network address, so put a rate limit in your proxy as well if the site is public.
+- Tuffy sends headers that stop other sites from framing it and stop browsers from
+  guessing content types. Add `Strict-Transport-Security` in your https proxy.
 - AI agents are off by default. If you give the server a Claude API key and switch AI on
   for an organisation, the notes people paste into an agent and the project's figures
   (including budget figures) are sent to the Claude API when an agent runs. Agents have no

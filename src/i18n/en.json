@@ -453,6 +453,7 @@
     "emailTaken": "An account with that email already exists.",
     "passwordTooShort": "The password needs at least {n} characters.",
     "signInFailed": "The email or password is not right.",
+    "signInLocked": "Too many failed tries. Wait {n} minutes and try again.",
     "signUpClosed": "Creating accounts is switched off. Ask an administrator to add you.",
     "roleUnknown": "That role does not exist.",
     "roleRequired": "Choose at least one role.",

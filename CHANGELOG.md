@@ -9,6 +9,8 @@ First public version. Not yet tagged as 1.0.
 
 ### Added
 
+- A limit on password sign-in: 5 failed tries for one email within 15 minutes, then a
+  15-minute wait. Browser security headers on every response.
 - Organisations, accounts, 13 roles and a permission matrix enforced on every change,
   with an audit log.
 - Project wizard with templates for a new implementation, system conversion, upgrade,
